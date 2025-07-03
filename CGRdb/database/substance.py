@@ -17,110 +17,120 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
-from .config import Entity
+
+from .config import Base
 from . import molecule
 from ..utils import validate_molecule
 
 from collections.abc import Iterable as abcIterable
 from functools import cached_property, reduce
 from operator import or_
-from typing import Tuple, Iterable, Union, Dict, List, Optional
-from CGRtools import MoleculeContainer
-from pony.orm import PrimaryKey, Required, Set, Optional as PonyOptional, Json
+from typing import Tuple, Iterable, Union, Dict, List, Optional, Required
+from chython import MoleculeContainer, smiles as smiles_chython
+
+from sqlalchemy.types import ARRAY, Integer
+from sqlalchemy.orm import mapped_column, Mapped, relationship, Session
+from sqlalchemy.sql.schema import ForeignKey
+from sqlalchemy import select
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .molecule import Molecule, NonOrganic
+    from .reaction import ReactionSubstance
 
 
 
+class Substance(Base):
+    __tablename__ = 'substance'
 
-class Substance(Entity):
-    id = PrimaryKey(int, auto=True)
-    reactions = Set('ReactionSubstance')
-    components = Set('SubstanceStructure')
-    name = PonyOptional(str)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None]
 
-    def __init__(self, substance: Optional[Iterable[Tuple[MoleculeContainer, Optional[float]]]] = None, /, name=None):
+    reactions: Mapped[list['ReactionSubstance']] = relationship(back_populates='substance', cascade="save-update")
+    components: Mapped[list['SubstanceStructure']] = relationship(back_populates='substance', cascade="save-update")
+
+    def __init__(self, substance: Iterable[Tuple[MoleculeContainer, Optional[float]]], session: Session, name=None):
         """
         :param substance:
         """
-        if name:
-            super().__init__(name=name)
-        else:
-            super().__init__()
-        if substance is not None:
-            if not isinstance(substance, abcIterable):
-                raise ValueError("Iterable type consisted of tuples should be provided")
-            substance = list(substance)
-            for mol, frac in substance:
-                if not isinstance(mol, MoleculeContainer):
-                    raise ValueError('First element of tuple should be CGRtools.MoleculeContainer')
-                if frac is not None and not isinstance(frac, float):
-                    raise TypeError('molar_fraction should be of float type')
+        args_init = {'name':name} if name else {}
+        components = []
 
-            for mol, frac in substance:
-                sao = mol.smiles_atoms_order
-                if validate_molecule(mol):
-                    if (ms := molecule.MoleculeStructure.get(signature=bytes(mol))) is None:
-                        structure = molecule.Molecule(mol)
-                        mapping = None
-                    else:
-                        structure = ms.molecule
-                        mapping = dict(zip(ms._fast_mapping, sao))
-                elif (structure := molecule.NonOrganic.get(signature=bytes(mol))) is None:
-                    structure = molecule.NonOrganic(mol)
-                    mapping = None
-                else:
-                    mapping = dict(zip(structure._fast_mapping, sao))
-                SubstanceStructure(structure, self, molar_fraction=frac, mapping=mapping)
+        if not isinstance(substance, abcIterable):
+            raise ValueError("Iterable type consisted of tuples should be provided")
+        for mol, frac in list(substance):
+            subst = SubstanceStructure(mol, self, session, molar_fraction=frac)
+            session.add(subst)
+            components.append(subst)
+            session.flush()
+        args_init['components'] = components
+        super().__init__(**args_init)
+
 
     @cached_property
     def structure(self) -> MoleculeContainer:
         return reduce(or_, (x.structure for x in self.components))
 
 
-class SubstanceStructure(Entity):
-    id = PrimaryKey(int, auto=True)
-    molar_fraction = PonyOptional(float)
-    _mapping = PonyOptional(Json, column='mapping', nullable=True)
-    substance = Required('Substance')
-    molecule = PonyOptional('Molecule')
-    non_organic = PonyOptional('NonOrganic')
+class SubstanceStructure(Base):
+    __tablename__ = 'substance_structure'
 
-    def __init__(self, structure: Union['molecule.Molecule', 'molecule.NonOrganic'], substance: Substance, /, *,
-                 molar_fraction: Optional[float] = None,
-                 mapping: Union[Dict[int, int], List[Tuple[int, int]], None] = None):
-        if isinstance(mapping, dict):
-            if not all(isinstance(x, int) for x in mapping.items() for x in x):
-                raise TypeError('Mapping is dict that contains following structure: '
-                                '{int (atom of substance) : int (atom of NonOrganic or Molecule)}')
-            mapping = list(mapping.items())
-        elif isinstance(mapping, (tuple, list)):
-            if not all(isinstance(x, (tuple, list)) and len(x) == 2 and all(isinstance(x, int) for x in x)
-                       for x in mapping):
-                raise TypeError('For the tuple pairs of integers following constructions should be applied: '
-                                '[(int (atom of substance), int (atom of NonOrganic or Molecule)),...]')
-        elif mapping is not None:
-            raise TypeError('Mapping of Substance to NonOrganic or Molecule expected')
+    id: Mapped[int] = mapped_column(primary_key=True)
+    molar_fraction: Mapped[float | None]
+    _mapping: Mapped[Dict[int, int] | None] = mapped_column(ARRAY(Integer))
+    substance_id: Mapped[int] = mapped_column(ForeignKey("substance.id"))
+    substance: Mapped['Substance'] = relationship(back_populates='components')
+    molecule_id: Mapped[int | None] = mapped_column(ForeignKey("molecule.id"), nullable=True)
+    molecule: Mapped['Molecule | None'] = relationship(back_populates='substances')
+    non_organic_id: Mapped[int | None] = mapped_column(ForeignKey("non_organic.id"), nullable=True)
+    non_organic: Mapped['NonOrganic | None'] = relationship(back_populates='substances')
 
-        if isinstance(structure, molecule.Molecule):
-            mol = structure
+    def __init__(self, structure: MoleculeContainer, substance: Substance, session: Session, /, *,
+                 molar_fraction: Optional[float] = None,):
+        if not isinstance(structure, MoleculeContainer):
+            raise ValueError('First element of tuple should be CGRtools.MoleculeContainer')
+        if molar_fraction is not None and not isinstance(molar_fraction, float):
+            raise TypeError('molar_fraction should be of float type')
+
+        sao = structure.smiles_atoms_order
+        signature = bytes(smiles_chython(str(structure)))
+
+        if validate_molecule(structure):
+            if (ms := session.scalar(select(molecule.MoleculeStructure).where(molecule.MoleculeStructure.signature == signature))
+            ) is None:
+                struct = molecule.Molecule(structure)
+                session.add(struct)
+                session.flush()
+                mapping = None
+            else:
+                struct = ms.molecule
+                mapping = dict(zip(ms._fast_mapping, sao))
+            mol = struct
             non_organic = None
-        elif isinstance(structure, molecule.NonOrganic):
-            mol = None
-            non_organic = structure
         else:
-            raise TypeError('At least one either Molecule or NonOrganic required')
+            if (struct := session.scalar(select(molecule.NonOrganic).where(molecule.NonOrganic.signature == signature))) is None:
+                struct = molecule.NonOrganic(structure)
+                session.add(struct)
+                session.flush()
+                mapping = None
+            else:
+                mapping = dict(zip(struct._fast_mapping, sao))
+            mol = None
+            non_organic = struct
+        mapping = list(mapping.items()) if mapping else None
+
         super().__init__(molar_fraction=molar_fraction, molecule=mol, _mapping=mapping,
                          non_organic=non_organic, substance=substance)
 
     @cached_property
     def structure(self):
-        if self.molecule:
-            if self.mapping:
-                return self.molecule.canonic_structure.structure.remap(self.mapping, copy=True)
-            return self.molecule.canonic_structure.structure
-        else:
-            if self.mapping:
-                return self.non_organic.structure.remap(self.mapping, copy=True)
-            return self.non_organic.structure
+        if not self.molecule and not self.non_organic:
+            return
+        st = self.molecule.canonic_structure.structure if self.molecule else self.non_organic.structure
+        if self.mapping:
+            st = st.copy()
+            st.remap(self.mapping)
+        return st
 
     @cached_property
     def mapping(self):

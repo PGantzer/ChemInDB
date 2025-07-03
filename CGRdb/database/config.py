@@ -17,28 +17,63 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
-from pony.orm import PrimaryKey, Required, Json, Database, db_session
 
-db = Database()
-Entity = db.Entity
+from sqlalchemy import create_engine
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import (scoped_session, sessionmaker, object_session,
+                            mapped_column, registry, DeclarativeBase, Mapped, Session)
+from sqlalchemy.types import INTEGER, CHAR, VARCHAR, DATETIME, JSON
+from sqlalchemy.sql import select
+
+Engine = create_engine("postgresql+psycopg2://postgres:test@localhost:5454/postgres", echo=False)
+session = scoped_session(sessionmaker(autocommit=False, autoflush=False,
+                                      bind=Engine, info={"in_transaction": False}))
+mapper_registry = registry()
+
 config = {}
 
+class Base(DeclarativeBase):
+    __abstract__ = True
+    registry = mapper_registry
+    metadata = mapper_registry.metadata
 
-class Config(Entity):
-    key = PrimaryKey(str)
-    value = Required(Json, index=False, optimistic=False)
-
-
-def __getattr__(key):
-    if key in ('__path__',):
-        raise AttributeError
-    try:
-        return config[key]
-    except KeyError:
-        with db_session:
-            value = Config[key].value
-        config[key] = value
-        return value
+    __init__ = mapper_registry.constructor
 
 
-__all__ = ['Config', 'Entity', 'db']
+class Config(Base):
+    __tablename__ = 'config'
+    key: Mapped[str] = mapped_column(primary_key=True, nullable=False)
+    value: Mapped[any] = mapped_column(JSON, nullable=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(**kwargs)
+        self._cache = {}
+
+    def get(self, key, session: Session = None):
+        if key in ('__path__','_sa_instance_state'):
+            raise AttributeError
+        elif key in self._cache:
+            return self._cache[key]
+        else:
+            s = object_session(self) if session is None or not isinstance(session, Session) \
+                else session
+            if s is None:
+                raise RuntimeError("Object is not bound to a session and no session provided.")
+            result = s.scalar(select(Config).where(Config.key == key))
+            self._cache[key] = result
+            return result
+
+    def preload(self, session: Session = None) -> None:
+        s = object_session(self) if session is None or not isinstance(session, Session) \
+            else session
+        if s is None:
+            raise RuntimeError("Object is not bound to a session and no session provided.")
+        results = s.scalars(select(Config))
+        for r in results:
+            self._cache[r.key] = r.value
+
+    def __getattr__(self, key):
+        return self.get(key)
+
+
+__all__ = ['Config', 'Engine', 'Base', 'session']
