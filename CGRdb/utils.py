@@ -17,8 +17,13 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
+from chython import MoleculeContainer, smiles
 from datasketch import MinHashLSH
 organic_set = {'B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'}
+
+
+def get_canonic_signature(mol: MoleculeContainer):
+    return bytes(smiles(str(mol)))
 
 
 def validate_molecule(mol):
@@ -39,4 +44,4 @@ class MinHashLSH(MinHashLSH):
         return self.hashfunc(int.from_bytes(hs.byteswap().data, 'big'))
 
 
-__all__ = ['validate_molecule', 'MinHashLSH']
+__all__ = ['validate_molecule', 'MinHashLSH', 'get_canonic_signature']

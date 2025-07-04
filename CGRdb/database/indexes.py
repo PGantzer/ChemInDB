@@ -35,8 +35,6 @@ from sqlalchemy.sql.schema import PrimaryKeyConstraint
 from sqlalchemy import select, text, delete
 from sqlalchemy.inspection import inspect
 
-RequestPack = namedtuple('RequestPack', ['request', 'postprocess', 'prefetch_map'])
-
 
 class MoleculeSimilarityIndex(Base):
     __tablename__ = "molecule_similarity_index"
@@ -90,60 +88,4 @@ def molecule_similarity_idx_create(session: Session):
             session.add(MoleculeSimilarityIndex(band=n, key=key, records=list(value)))
         session.commit()
 
-
-class CursorHolder:
-    __slots__ = ('function', 'session', 'buffer', 'prefetch_class', 'prefetch_position', 'prefetch_fields')
-
-    def __init__(self, request_pack):
-        self.session = session()
-        self.function = request_pack.postprocess
-        self.prefetch_class, self.prefetch_position, self.prefetch_fields = request_pack.prefetch_map
-        self.buffer = self.loader(request_pack.request)
-
-
-    def loader(self, request) -> Iterator[Any]:
-        result = self.session.execute(request.execution_options(yield_per=10))
-        c = 10
-        while True:
-            if res := result.fetchmany(c):
-                if self.prefetch_fields:
-                    ids_to_prefetch = [row[self.prefetch_position] for row in res]
-                    self.session.execute(
-                        select(self.prefetch_class)
-                        .where(self.prefetch_class.id.in_(ids_to_prefetch))
-                        .options(*[
-                            selectinload(getattr(self.prefetch_class, f))
-                            for f in self.prefetch_fields
-                            if f in inspect(self.prefetch_class).relationships
-                        ])
-                    )
-                yield from res
-                if c < 1000:
-                    c *= 10
-            else:
-                return
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        while True:
-            if result := self.function(next(self.buffer)):
-                if result == "stop":
-                    raise StopIteration("Similarity limit reached")
-                return result
-
-    #def __del__(self):
-    #    if not self.cursor.closed:
-    #        self.cursor.close()
-
-# def unbind(self):
-#     self.provider = self.schema = None
-
-# db.create_sim_index = MethodType(molecule_similarity_idx_create, db)
-# db.create_fing_index = MethodType(fingerprint_idx_create, db)
-# db.unbind = MethodType(unbind, db)
-
-
-__all__ = ['MoleculeSimilarityIndex', 'molecule_similarity_idx_create', 'fingerprint_idx_create',
-           'RequestPack', 'CursorHolder']
+__all__ = ['MoleculeSimilarityIndex', 'molecule_similarity_idx_create', 'fingerprint_idx_create',]

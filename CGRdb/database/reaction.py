@@ -27,10 +27,9 @@ from sqlalchemy.orm import mapped_column, Mapped, relationship, Session, object_
 from sqlalchemy.sql.schema import ForeignKey
 from sqlalchemy.sql import select, union_all, func, intersect
 
-from .config import Base, session
+from .config import Base, session, return_stmt_result_or_err
 from . import substance, molecule
 from ..utils import validate_molecule
-from .indexes import CursorHolder, RequestPack
 
 
 class Reaction(Base):
@@ -69,17 +68,13 @@ class Reaction(Base):
                 reactants.append(i.structure)
         return ReactionContainer(reactants=reactants, products=products)
 
-    @classmethod
-    def __postprocess_exact_reaction(cls, result):
-        return session.get(Reaction, result)
+    # @classmethod
+    # def __postprocess_list_reactions(cls, result):
+    #     reaction, mols, score = result
+    #     return session.get(Reaction, reaction), [session.get(molecule.Molecule, x) for x in mols], score
 
     @classmethod
-    def __postprocess_list_reactions(cls, result):
-        reaction, mols, score = result
-        return session.get(Reaction, reaction), [session.get(molecule.Molecule, x) for x in mols], score
-
-    @classmethod
-    def get(cls, reaction: ReactionContainer = None, fix_roles: bool = True, request_only: bool = False):
+    def get(cls, reaction: ReactionContainer = None, fix_roles: bool = True, request_only: bool = False, session: Session = None):
         if not isinstance(reaction, ReactionContainer):
             raise TypeError("chython.ReactionContainer expected as input")
         reactants = []
@@ -91,12 +86,7 @@ class Reaction(Base):
             args = {'m_structure': mol, 'request_only': True, 'is_product': True if fix_roles else None}
             reactants.append(molecule.Molecule.get_reactions_with(**args) if validate_molecule(mol)
                              else molecule.NonOrganic.get_reactions_with(**args))
-        request = intersect(*reactants)
-        if request_only:
-            return request
-        return CursorHolder(
-            RequestPack(request, cls.__postprocess_exact_reaction,
-                        prefetch_map=(Reaction, 0, [Reaction.structure])))
+        return return_stmt_result_or_err(intersect(*reactants), request_only, session, True)
 
 
     def similars(self: Union[ReactionContainer, "Reaction"], ordered: bool = False,
@@ -128,31 +118,22 @@ class Reaction(Base):
             raise ValueError("This reaction consist only from molecules with Non_organic atoms or ions,"
                              " similarity search is not available for them")
         request_core = union_all(*all_selects).subquery("request_core")
+
+        grouped_subq = (select(request_core.c.reaction_id,
+                               func.array_agg(request_core.c.m).label("x"),
+                               func.sum(request_core.c.t).label("t"))
+                        .group_by(request_core.c.reaction_id)
+                        .subquery("s"))
+
+        request = (select(Reaction,
+                          grouped_subq.c.x,
+                          grouped_subq.c.t)
+                   # func.array_length(grouped_subq.c.x, 1).label("l")
+                   .join(Reaction, Reaction.id == grouped_subq.c.reaction_id))
         if ordered:
-            grouped_subq = (select(request_core.c.reaction_id,
-                                   func.array_agg(request_core.c.molecule_id).label("x"),
-                                   func.sum(request_core.c.tanimoto).label("tanimoto"))
-                            .group_by(request_core.c.reaction_id)
-                            .subquery("s"))
+            request = request.order_by(grouped_subq.c.t.desc())
 
-            request = (select(grouped_subq.c.reaction_id,
-                              grouped_subq.c.x,
-                              grouped_subq.c.tanimoto)
-                       .order_by(grouped_subq.c.tanimoto.desc()))
-        else:
-            grouped_subq = (select(request_core.c.reaction_id,
-                                   func.array_agg(request_core.c.molecule_id).label("x"),)
-                            .group_by(request_core.c.reaction_id)
-                            ).subquery("s")
-
-            request = (select(grouped_subq.c.reaction_id,
-                              grouped_subq.c.x,
-                              func.array_length(grouped_subq.c.x, 1).label("l"))
-                       .order_by(func.array_length(grouped_subq.c.x, 1).desc()))
-
-        return request if request_only \
-            else CursorHolder(RequestPack(request, self.__postprocess_list_reactions,
-                                          prefetch_map=(None, None, None)))
+        return return_stmt_result_or_err(request, request_only, session)
 
 
     def substructures(self: Union[ReactionContainer, "Reaction"], ordered: bool = False,
@@ -186,32 +167,22 @@ class Reaction(Base):
             raise ValueError("This reaction consist only from molecules with Non_organic atoms or ions,"
                              " substructure search is not available for them")
         request_core = union_all(*all_selects).subquery("request_core")
+
+        grouped_subq = (select(request_core.c.reaction_id,
+                               func.array_agg(request_core.c.m).label("x"),
+                               func.sum(request_core.c.t).label("t"))
+                        .group_by(request_core.c.reaction_id)
+                        .subquery("s"))
+
+        request = (select(Reaction,
+                          grouped_subq.c.x,
+                          grouped_subq.c.t)
+                          # func.array_length(grouped_subq.c.x, 1).label("l")
+                   .join(Reaction, Reaction.id == grouped_subq.c.reaction_id))
         if ordered:
-            grouped_subq = (select(request_core.c.reaction_id,
-                                   func.array_agg(request_core.c.molecule_id).label("x"),
-                                   func.sum(request_core.c.tanimoto).label("tanimoto"))
-                            .group_by(request_core.c.reaction_id)
-                            .subquery("s"))
+            request = request.order_by(grouped_subq.c.t.desc())
 
-            request = (select(grouped_subq.c.reaction_id,
-                              grouped_subq.c.x,
-                              grouped_subq.c.tanimoto)
-                       .order_by(grouped_subq.c.tanimoto.desc()))
-
-        else:
-            grouped_subq = (select(request_core.c.reaction_id,
-                                   func.array_agg(request_core.c.molecule_id).label("x"))
-                            .group_by(request_core.c.reaction_id)
-                            ).subquery("s")
-
-            request = (select(grouped_subq.c.reaction_id,
-                              grouped_subq.c.x,
-                              func.array_length(grouped_subq.c.x, 1).label("l"))
-                       .order_by(func.array_length(grouped_subq.c.x, 1).desc()))
-
-        return request if request_only \
-            else CursorHolder(RequestPack(request, self.__postprocess_list_reactions,
-                                          prefetch_map=(None, None, None)))
+        return return_stmt_result_or_err(request, request_only, session)
 
 
 class ReactionSubstance(Base):

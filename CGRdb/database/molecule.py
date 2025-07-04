@@ -18,9 +18,10 @@
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 
-from .config import Config, Engine, Base, session
+from .config import Config, Engine, Base, return_stmt_result_or_err
 from . import reaction
-from .indexes import CursorHolder, RequestPack, MoleculeSimilarityIndex
+from .indexes import MoleculeSimilarityIndex
+from ..utils import get_canonic_signature
 
 from functools import cached_property, partial
 from pickle import dumps, loads
@@ -35,7 +36,7 @@ from sqlalchemy.orm import mapped_column, Mapped, relationship, aliased, object_
 from sqlalchemy.sql.schema import ForeignKey, UniqueConstraint
 from sqlalchemy.sql import literal, text, distinct
 from sqlalchemy.dialects.postgresql import JSONB, array
-from sqlalchemy import select, func, cast, and_, or_, literal_column, TextClause, ColumnElement
+from sqlalchemy import select, func, cast, and_, or_, literal_column, TextClause, ColumnElement, Select
 
 from typing import TYPE_CHECKING
 
@@ -65,66 +66,6 @@ class Molecule(Base):
                          .where(MoleculeStructure.is_canonic == True))
 
 
-# request modifiers and response processors
-
-    @staticmethod
-    def __postprocess_unordered_molecules(result, *, fingerprint=None, substr=None, tanimoto_limit=None):
-        mol = session.get(Molecule, result[0])
-        struct = session.get(MoleculeStructure, result[1])
-        fps = set(struct.fingerprint)
-        tanimoto = float(len(fps.intersection(fingerprint))) / len(fps.union(fingerprint))
-        # del struct.__dict__["fingerprint"]
-
-        if substr is None:
-            if tanimoto > tanimoto_limit:
-                return mol, struct, tanimoto
-            # else:
-            #     return "stop"
-        elif substr <= struct.structure and tanimoto > tanimoto_limit:
-            return mol, struct, tanimoto
-            # clean cache for memory keeping
-            # del struct.__dict__["_structure"]
-            # del struct.__dict__["structure"]
-
-
-    @staticmethod
-    def __postprocess_ordered_molecules(result, substr=None, tanimoto_limit=None):
-        mol = session.get(Molecule, result[0])
-        struct = session.get(MoleculeStructure, result[1])
-        tanimoto = result[2]
-        if substr is None:
-            if tanimoto > tanimoto_limit:
-                return mol, struct, tanimoto
-            else:
-                return "stop"
-        elif substr <= struct.structure and tanimoto > tanimoto_limit:
-            return mol, struct, tanimoto
-        # clean cache for memory keeping
-        # del struct.__dict__["_structure"]
-        # del struct.__dict__["structure"]
-
-
-    @classmethod
-    def __postprocess_unordered_reaction(cls, result, *, fingerprint=None):
-        if not fingerprint:
-            raise ValueError("Initial molecule fingerprint is not provided")
-        mol = session.get(Molecule, result[1])
-        tanimoto = len(set(fingerprint).intersection(mol.canonic_structure.fingerprint)) / \
-                   float(len(set(fingerprint).union(mol.canonic_structure.fingerprint)))
-        return session.get(reaction.Reaction, result[0]), mol, tanimoto
-
-    @classmethod
-    def __postprocess_ordered_reaction(cls, result):
-        return session.get(reaction.Reaction, result[0]), session.get(Molecule, result[1]), result[2]
-
-    @classmethod
-    def __postprocess_exact_mol(cls, result):
-        return session.get(cls, result)
-
-    @classmethod
-    def __postprocess_exact_reactions(cls, result):
-        return session.get(reaction.Reaction, result)
-
     @staticmethod
     def __role_filter(stmt, is_product: bool = None):  # True for products, False - reactants as in DB
         if is_product is not None:
@@ -138,44 +79,27 @@ class Molecule(Base):
 
 
     @classmethod
-    def __reactions_from_unordered(cls, request_core, *, fingerprint=None, request_only=False, is_product:bool = None):
-        from .substance import SubstanceStructure
-
-        molecules_cte = request_core.cte()
-        substances_cte = (select(SubstanceStructure.substance_id, molecules_cte.c.m.label("m"))
-                          .join(molecules_cte, SubstanceStructure.molecule_id == molecules_cte.c.m)
-                          .cte())
-        request = (select(reaction.ReactionSubstance.reaction_id.label("reaction_id"),
-                          substances_cte.c.m.label("molecule_id"))
-                   .join(substances_cte, reaction.ReactionSubstance.substance_id == substances_cte.c.substance_id)
-                   .distinct())
-        request = cls.__role_filter(request, is_product)
-
-        return request if request_only \
-            else RequestPack(request, partial(cls.__postprocess_unordered_reaction, fingerprint=fingerprint),
-                             prefetch_map=(reaction.Reaction, 0, ['structure', 'fingerprint']))
-
-
-    @classmethod
-    def __reactions_from_ordered(cls, request_core, request_only=False, is_product:bool = None):
+    def __reactions_from_molecules(cls, request_core, ordered:bool = True, is_product:bool = None, request_only:bool = False):
         from .substance import SubstanceStructure
 
         molecules_cte = request_core.cte()
         substances_cte = (select(SubstanceStructure.substance_id,
-                                 molecules_cte.c.m.label("m"),
+                                 molecules_cte.c.molecule_id.label("m"),
                                  molecules_cte.c.t.label("t"))
-                          .join(molecules_cte, SubstanceStructure.molecule_id == molecules_cte.c.m)
+                          .join(molecules_cte, SubstanceStructure.molecule_id == molecules_cte.c.molecule_id)
                           .cte())
-        request = (select(reaction.ReactionSubstance.reaction_id.label("reaction_id"),
-                          substances_cte.c.m.label("molecule_id"),
-                          substances_cte.c.t.label("tanimoto"))
-                   .join(substances_cte, reaction.ReactionSubstance.substance_id == substances_cte.c.substance_id)
-                   .distinct()
-                   .order_by(substances_cte.c.t.desc()))
-
+        request = (
+            select(*( (reaction.ReactionSubstance.reaction_id, substances_cte.c.m, substances_cte.c.t)
+                      if request_only else (reaction.Reaction, Molecule, substances_cte.c.t) ))
+            .select_from(reaction.ReactionSubstance)
+            .join(reaction.Reaction, reaction.Reaction.id == reaction.ReactionSubstance.reaction_id)
+            .join(substances_cte, reaction.ReactionSubstance.substance_id == substances_cte.c.substance_id)
+            .join(Molecule, Molecule.id == substances_cte.c.m)
+        )
         request = cls.__role_filter(request, is_product)
-        return request if request_only \
-            else RequestPack(request, cls.__postprocess_ordered_reaction, prefetch_map=(reaction.Reaction, 0, None))
+        if ordered:
+            request = request.distinct().order_by(substances_cte.c.t.desc())
+        return request
 
 
 #   exact search block
@@ -184,29 +108,28 @@ class Molecule(Base):
     def get(session: Session, mol: MoleculeContainer):
         if not isinstance(mol, MoleculeContainer):
             raise ValueError("chython.MoleculeContainer should be provided")
-        return MoleculeStructure.get(session, signature=bytes(chython_smiles(str(mol)))).molecule
+        return MoleculeStructure.get(session, signature=get_canonic_signature(mol)).molecule
 
     def reactions(self, is_product: Optional[bool] = None, request_only=False):
-        return self.get_reactions_with(self.canonic_structure.structure, is_product=is_product, request_only=request_only)
+        return self.get_reactions_with(self.canonic_structure.structure, is_product=is_product,
+                                       request_only=request_only, session=object_session(self))
 
     @classmethod
-    def get_reactions_with(cls, m_structure: MoleculeContainer, is_product: Optional[bool] = None, request_only=False):
+    def get_reactions_with(cls, m_structure: MoleculeContainer, is_product: Optional[bool] = None,
+                           request_only=False, session: Session = None):
         from .substance import SubstanceStructure, Substance
         from .reaction import ReactionSubstance, Reaction
 
-        signature = bytes(chython_smiles(str(m_structure)))
-
-        stmt = (select(Reaction.id)
+        signature = get_canonic_signature(m_structure)
+        stmt = (select(Reaction)
                 .join(Reaction.substances).join(ReactionSubstance.substance).join(Substance.components)
                 .join(SubstanceStructure.molecule).join(Molecule.structures)
                 .where(MoleculeStructure.is_canonic == True)
                 .where(MoleculeStructure.signature == signature)
                 .distinct())
-
         stmt = cls.__role_filter(stmt, is_product)
 
-        rp = RequestPack(stmt, postprocess=partial(cls.__postprocess_exact_reactions), prefetch_map=(None, None, None))
-        return stmt if request_only else CursorHolder(rp)
+        return return_stmt_result_or_err(stmt, request_only, session, scalars=True)
 
 
 # similarity search block
@@ -228,21 +151,7 @@ class Molecule(Base):
 
 
     @classmethod
-    def _similarity_unordered(cls, fingerprint: list, config: Config, tanimoto_limit: Optional[float]) -> RequestPack:
-        subq = (select(func.distinct(func.unnest(MoleculeSimilarityIndex.records)).label("m"))
-                .where(cls.__similarity_filtering(fingerprint, config)).subquery())
-
-        request = (select(MoleculeStructure.molecule_id.label("m"),
-                          MoleculeStructure.id)
-                   .where(MoleculeStructure.id.in_(select(subq.c.m))))
-
-        return RequestPack(request,
-                           partial(cls.__postprocess_unordered_molecules, fingerprint=fingerprint, tanimoto_limit=tanimoto_limit),
-                           prefetch_map=(MoleculeStructure, 1, ['fingerprint']))
-
-
-    @classmethod
-    def _similarity_ordered(cls, fingerprint: list, config: Config, tanimoto_limit: Optional[float]) -> RequestPack:
+    def _similarity(cls, fingerprint: list, config: Config, tanimoto_limit: Optional[float], ordered: bool = True) -> Select:
         subq = (select(func.distinct(func.unnest(MoleculeSimilarityIndex.records)).label("m"))
                 .where(cls.__similarity_filtering(fingerprint, config)).subquery())
 
@@ -253,18 +162,21 @@ class Molecule(Base):
                        / 
                 cardinality(ARRAY( {fp_array} UNION {fp_pg_array} ))""")
 
-        request = (select(MoleculeStructure.molecule_id.label("m"),
-                          MoleculeStructure.id,
+        where_clauses = [MoleculeStructure.id.in_(select(subq.c.m)), ]
+        if tanimoto_limit and isinstance(tanimoto_limit, float) and 0 < tanimoto_limit <= 1:
+            where_clauses.append(text(f" {similarity_expr.text} >= {tanimoto_limit}"))
+        request = (select(Molecule,
+                          MoleculeStructure,
                           literal_column(similarity_expr.text).label("t"))
-                   .where(MoleculeStructure.id.in_(select(subq.c.m)))
-                   .order_by(literal_column("t").desc()))
+                   .join(Molecule.structures)
+                   .where(and_(*where_clauses)))
+        if ordered:
+            request = request.order_by(literal_column("t").desc())
 
-        return RequestPack(request,
-                           partial(cls.__postprocess_ordered_molecules, tanimoto_limit=tanimoto_limit),
-                           prefetch_map=(MoleculeStructure, 1, None))
+        return request
 
 
-    def similars(self: Union[MoleculeContainer, "Molecule"], ordered=True, request_only=False,
+    def similars(self: Union[MoleculeContainer, "Molecule"], ordered: bool = True, request_only=False,
                  tanimoto_limit: Optional[float] = None, session: Session = None):
         s = object_session(self) if isinstance(self, Molecule) and (session is None or not isinstance(session, Session)) else session
         if s is None:
@@ -273,8 +185,8 @@ class Molecule(Base):
         config.preload(s)
         if tanimoto_limit is None:
             tanimoto_limit = config.lsh_threshold
-        elif not isinstance(tanimoto_limit, float) or 1. < tanimoto_limit < 0.:
-            raise f"tanimoto_limit can be float from 0 to 1, but {tanimoto_limit, type(tanimoto_limit)} was given"
+        elif not isinstance(tanimoto_limit, float) or 1. <= tanimoto_limit < 0.:
+            raise ValueError("tanimoto_limit can be float from 0 to 1, but {tanimoto_limit, type(tanimoto_limit)} was given")
         if isinstance(self, Molecule):
             cano = self.canonic_structure
             fingerprint = cano.fingerprint
@@ -283,91 +195,69 @@ class Molecule(Base):
             self = Molecule
         else:
             raise ValueError("Only chython.MoleculeContainer or CGRdb.Molecule")
-        if ordered:
-            request_pack = self._similarity_ordered(fingerprint, config, tanimoto_limit=tanimoto_limit)
-        else:
-            request_pack = self._similarity_unordered(fingerprint, config, tanimoto_limit=tanimoto_limit)
-        if request_only:
-            return request_pack.request
-        return CursorHolder(request_pack)
+        request_pack = self._similarity(fingerprint, config, tanimoto_limit=tanimoto_limit, ordered=ordered)
+
+        return return_stmt_result_or_err(request_pack, request_only, s, False)
 
 
-    def similars_in_reactions(self, ordered=True, is_product: Optional[bool] = None, request_only=False):
+    def similars_in_reactions(self, ordered=True, is_product: Optional[bool] = None, request_only=False,
+                              tanimoto_limit: float = None):
         s = object_session(self)
-        return self.get_similars_in_reactions(self.canonic_structure.structure, s, ordered,
+        return self.get_similars_in_reactions(self.canonic_structure.structure, s, tanimoto_limit, ordered,
                                               self.canonic_structure.fingerprint, is_product, request_only)
 
     @classmethod
-    def get_similars_in_reactions(cls, structure: MoleculeContainer, session: Session,
-                                  ordered=True, fingerprint=None, is_product: Optional[bool] = None, request_only=False):
+    def get_similars_in_reactions(cls, structure: MoleculeContainer, session: Session, tanimoto_limit: float = None,
+                                  ordered=True, fingerprint=None, is_product: Optional[bool] = None, request_only=False,):
         if not isinstance(structure, MoleculeContainer):
             raise TypeError("Only chython.MoleculeContainer can be used")
         if session is None:
             raise RuntimeError("Object is not bound to a session and no session provided.")
-        config = Config()
-        config.preload(session)
-        request = cls.similars(structure, ordered=ordered, request_only=True, session=session)
-        if ordered:
-            request_pack = cls.__reactions_from_ordered(request_core=request, is_product=is_product)
-        else:
-            request_pack = cls.__reactions_from_unordered(
-                request_core=request,
-                fingerprint=structure.linear_bit_set(**config.fingerprint) if not fingerprint else fingerprint,
-                is_product=is_product)
-        return request_pack.request if request_only else CursorHolder(request_pack)
+
+        request_pack = cls.__reactions_from_molecules(
+            request_core=cls.similars(structure, ordered=ordered, request_only=True,
+                                      session=session, tanimoto_limit=tanimoto_limit),
+            is_product=is_product, ordered=ordered, request_only=request_only)
+
+        return return_stmt_result_or_err(request_pack, request_only, session)
 
 
 # substructure search block
 
     @classmethod
-    def _substructure_ordered(cls, fingerprint: list[int], substr=None, prefilter: bool = True,
-                              tanimoto_limit: Optional[float] = None) -> RequestPack:
+    def _substructure_all(cls, fingerprint: list[int], prefilter: bool = True,
+                          tanimoto_limit: Optional[float] = None, ordered = True):
         len_fp = len(fingerprint)
+        t_expr = (len_fp / cast(MoleculeStructure.fingerprint_len, Float)).label("t")
 
         where_clauses = []
         if prefilter:
             where_clauses.append(MoleculeStructure.fingerprint_len.between(len_fp, int(len_fp // 0.1) + 5))
         where_clauses.append(MoleculeStructure.fingerprint.op("@>")(array(fingerprint)))
+        if tanimoto_limit:
+            where_clauses.append(t_expr >= tanimoto_limit)
 
-        table_1 = select(MoleculeStructure.molecule_id.label("m"),
-                         MoleculeStructure.fingerprint,
-                         MoleculeStructure.id.label("s"),
-                         MoleculeStructure.fingerprint_len,
-                         (len_fp / cast(MoleculeStructure.fingerprint_len, Float)).label("t")
-                        ).where(and_(*where_clauses)).cte()
+        if not ordered:
+            stmt = (select(Molecule, MoleculeStructure, t_expr)
+                    .join(Molecule, MoleculeStructure.molecule_id == Molecule.id)
+                    .where(and_(*where_clauses)))
 
-        table_2 = select(table_1.c.m, table_1.c.s, table_1.c.t).distinct(table_1.c.m).cte()
+        else:
+            subq = (select(MoleculeStructure.id.label("structure_id"),
+                           Molecule.id.label("molecule_id"),
+                           t_expr)
+                    .join(Molecule, MoleculeStructure.molecule_id == Molecule.id)
+                    .where(and_(*where_clauses))
+                    .distinct(Molecule.id)
+                    .order_by(Molecule.id)
+                    .subquery())
+            stmt = (select(Molecule, MoleculeStructure, subq.c.t)
+                    .select_from(subq
+                        .join(MoleculeStructure, subq.c.structure_id == MoleculeStructure.id)
+                        .join(Molecule, subq.c.molecule_id == Molecule.id))
+                    .order_by(subq.c.t.desc()))
 
-        stmt = (select(table_2.c.m, table_2.c.s, table_2.c.t)
-                .join(MoleculeStructure, table_2.c.s == MoleculeStructure.id)
-                .order_by(table_2.c.t.desc()))
-
-        return RequestPack(stmt,
-                           partial(cls.__postprocess_ordered_molecules, substr=substr, tanimoto_limit=tanimoto_limit),
-                           prefetch_map=(MoleculeStructure, 1, ['structure']))
-
-
-    @classmethod
-    def _substructure_unordered(cls, fingerprint: list[int], substr=None,
-                                tanimoto_limit: Optional[float] = None, prefilter: bool = True,):
-        len_fp = len(fingerprint)
-
-        where_clauses = []
-        if prefilter:
-            where_clauses.append(MoleculeStructure.fingerprint_len.between(len_fp, int(len_fp // 0.1) + 5))
-        where_clauses.append(MoleculeStructure.fingerprint.op("@>")(array(fingerprint)))
-
-        table_1 = select(MoleculeStructure.molecule_id.label("m"),  # use FK column
-                         MoleculeStructure.id.label("s")
-                        ).where(and_(*where_clauses)).cte()
-
-        stmt = (select(table_1.c.m, table_1.c.s)
-                .select_from(table_1.join(MoleculeStructure, table_1.c.s == MoleculeStructure.id)))
-
-        return RequestPack(stmt,
-                           partial(cls.__postprocess_unordered_molecules, fingerprint=fingerprint,
-                                   substr=substr, tanimoto_limit=tanimoto_limit),
-                           prefetch_map=(MoleculeStructure, 1, ['fingerprint', 'structure']))
+        return stmt
 
 
     def substructures(self: Union[MoleculeContainer, "Molecule"], ordered=True, request_only=False,
@@ -400,23 +290,20 @@ class Molecule(Base):
 
         if tanimoto_limit is None:
             tanimoto_limit = config.lsh_threshold
-        elif not isinstance(tanimoto_limit, float) or 1. < tanimoto_limit < 0.:
-            raise f"tanimoto_limit can be float from 0 to 1, but {tanimoto_limit, type(tanimoto_limit)} was given"
-        if ordered:
-            request_pack = self._substructure_ordered(fingerprint, substr=mol, tanimoto_limit=tanimoto_limit)
-        else:
-            request_pack = self._substructure_unordered(fingerprint, substr=mol, tanimoto_limit=tanimoto_limit)
-        if request_only:
-            return request_pack.request
-        return CursorHolder(request_pack)
+        elif not isinstance(tanimoto_limit, float) or 1. <= tanimoto_limit < 0.:
+            raise ValueError(f"tanimoto_limit can be float from 0 to 1, but {tanimoto_limit, type(tanimoto_limit)} was given")
+        request_pack = self._substructure_all(fingerprint, tanimoto_limit=tanimoto_limit, ordered=ordered)
+        return return_stmt_result_or_err(request_pack, request_only, session, False)
 
-    def substructures_in_reactions(self, ordered=True, is_product: Optional[bool] = None, request_only=False):
+
+    def substructures_in_reactions(self, ordered=True, tanimoto_limit:float = None,
+                                   is_product: Optional[bool] = None, request_only=False):
         session = object_session(self)
-        return self.get_substructures_in_reactions(self.canonic_structure.structure, ordered,
-                                                   self.canonic_structure.fingerprint, is_product, request_only, session)
+        return self.get_substructures_in_reactions(self.canonic_structure.structure, ordered, tanimoto_limit,
+                                                   is_product, request_only, session)
 
     @classmethod
-    def get_substructures_in_reactions(cls, structure: MoleculeContainer, ordered=True, fingerprint=None,
+    def get_substructures_in_reactions(cls, structure: MoleculeContainer, ordered=True, tanimoto_limit:float = None,
                                        is_product: Optional[bool] = None, request_only=False, session: Session = None):
         if not isinstance(structure, MoleculeContainer):
             raise TypeError("Only chython.MoleculeContainer can be used")
@@ -424,16 +311,13 @@ class Molecule(Base):
             raise RuntimeError("Object is not bound to a session and no session provided.")
         config = Config()
         config.preload(session)
-        request = cls.substructures(structure, ordered=ordered, request_only=True, session=session)
-        if ordered:
-            request_pack = cls.__reactions_from_ordered(request_core=request, is_product=is_product)
-        else:
-            request_pack = cls.__reactions_from_unordered(
-                request_core=request,
-                fingerprint=structure.linear_bit_set(**config.fingerprint) if not fingerprint else fingerprint,
-                is_product=is_product)
 
-        return request_pack.request if request_only else CursorHolder(request_pack)
+        request_pack = cls.__reactions_from_molecules(
+            request_core=cls.substructures(structure, ordered=ordered, request_only=True,
+                                           tanimoto_limit=tanimoto_limit, session=session),
+            is_product=is_product, request_only=request_only, ordered=ordered)
+
+        return return_stmt_result_or_err(request_pack, request_only, session)
 
 
 class MoleculeStructure(Base):
@@ -477,7 +361,7 @@ class MoleculeStructure(Base):
                 fast_mapping = mol.smiles_atoms_order
                 smiles = str(mol)
             if signature is None:
-                signature = bytes(chython_smiles(str(mol)))
+                signature = get_canonic_signature(mol)
             if fingerprint is None:
                 config = Config()
                 fingerprint = mol.linear_bit_set(**config.get('fingerprint', session))
@@ -530,7 +414,7 @@ class NonOrganic(Base):
                 fast_mapping = mol.smiles_atoms_order
                 smiles = str(mol)
             if signature is None:
-                signature = bytes(chython_smiles(str(mol)))
+                signature = get_canonic_signature(mol)
             mol = dumps(mol)
         super().__init__(_structure=mol, signature=signature, smiles=smiles, _fast_mapping=fast_mapping)
 
@@ -538,13 +422,6 @@ class NonOrganic(Base):
     def structure(self) -> MoleculeContainer:
         return loads(self._structure)
 
-    @classmethod
-    def __postprocess_exact_non_org(cls, result):
-        return session.get(cls, result)
-
-    @classmethod
-    def __postprocess_exact_reactions(cls, result):
-        return session.get(reaction.Reaction, result)
 
     @classmethod
     def get(cls, session: Session, signature: bytes = None, mol: Optional[Union[str, MoleculeContainer]] = None):
@@ -566,27 +443,26 @@ class NonOrganic(Base):
             stmt = stmt.where(reaction.ReactionSubstance.is_product == is_product)
         return stmt
 
-
     def reactions(self, is_product: Optional[bool] = None, request_only=False):
-        return self.get_reactions_with(self.structure, is_product=is_product, request_only=request_only)
-
+        return self.get_reactions_with(self.structure, is_product=is_product,
+                                       request_only=request_only, session=object_session(self))
 
     @classmethod
-    def get_reactions_with(cls, m_structure: MoleculeContainer, is_product: Optional[bool] = None, request_only=False):
+    def get_reactions_with(cls, m_structure: MoleculeContainer, is_product: Optional[bool] = None,
+                           request_only=False, session: Session = None):
         from .substance import SubstanceStructure, Substance
         from .reaction import ReactionSubstance, Reaction
 
-        signature = bytes(chython_smiles(str(m_structure)))
+        signature = get_canonic_signature(m_structure)
 
-        stmt = (select(Reaction.id)
+        stmt = (select(Reaction)
                 .join(Reaction.substances).join(ReactionSubstance.substance).join(Substance.components)
                 .join(SubstanceStructure.non_organic)
                 .where(cls.signature == signature)
                 .distinct())
         stmt = cls.__role_filter(stmt, is_product)
 
-        rp = RequestPack(stmt, postprocess=partial(cls.__postprocess_exact_reactions), prefetch_map=(None, None, None))
-        return rp.request if request_only else CursorHolder(rp)
+        return return_stmt_result_or_err(stmt, request_only, session, scalars=True)
 
 
 __all__ = ['Molecule', 'MoleculeStructure', 'NonOrganic']

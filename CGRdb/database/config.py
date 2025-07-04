@@ -75,5 +75,13 @@ class Config(Base):
     def __getattr__(self, key):
         return self.get(key)
 
+def return_stmt_result_or_err(stmt, request_only:bool = False, session: Session = None, scalars: bool = False):
+    if request_only:
+        return stmt
+    elif isinstance(session, Session):
+        return session.scalars(stmt) if scalars else session.execute(stmt)
+    else:
+        raise RuntimeError("Object is not bound to a session and no session provided.")
 
-__all__ = ['Config', 'Engine', 'Base', 'session']
+
+__all__ = ['Config', 'Engine', 'Base', 'session', 'return_stmt_result_or_err']
