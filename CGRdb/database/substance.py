@@ -28,9 +28,9 @@ from operator import or_
 from typing import Tuple, Iterable, Union, Dict, List, Optional, Required
 from chython import MoleculeContainer, smiles as smiles_chython
 
-from sqlalchemy.types import ARRAY, Integer
+from sqlalchemy.types import ARRAY, Integer, Enum
 from sqlalchemy.orm import mapped_column, Mapped, relationship, Session
-from sqlalchemy.sql.schema import ForeignKey
+from sqlalchemy.sql.schema import ForeignKey, Column
 from sqlalchemy import select
 from typing import TYPE_CHECKING
 
@@ -80,10 +80,16 @@ class SubstanceStructure(Base):
     _mapping: Mapped[Dict[int, int] | None] = mapped_column(ARRAY(Integer))
     substance_id: Mapped[int] = mapped_column(ForeignKey("substance.id"))
     substance: Mapped['Substance'] = relationship(back_populates='components')
-    molecule_id: Mapped[int | None] = mapped_column(ForeignKey("molecule.id"), nullable=True)
-    molecule: Mapped['Molecule | None'] = relationship(back_populates='substances')
-    non_organic_id: Mapped[int | None] = mapped_column(ForeignKey("non_organic.id"), nullable=True)
-    non_organic: Mapped['NonOrganic | None'] = relationship(back_populates='substances')
+    component_id: Mapped['int'] = Column(Integer)
+    component_type: Mapped[str | None] = Column(Enum("molecule", "non_organic", name='component_types', validate_strings=True))
+
+    molecule: Mapped["Molecule | None"] = relationship('Molecule', uselist=False,
+                                          primaryjoin="and_(SubstanceStructure.component_type == 'molecule', \
+                                                       foreign(SubstanceStructure.component_id) == Molecule.id)",)
+    non_organic: Mapped["NonOrganic | None"] = relationship('NonOrganic', uselist=False, overlaps="molecule",
+                                               primaryjoin="and_(SubstanceStructure.component_type == 'non_organic', \
+                                                            foreign(SubstanceStructure.component_id) == NonOrganic.id)",)
+
 
     def __init__(self, structure: MoleculeContainer, substance: Substance, session: Session, /, *,
                  molar_fraction: Optional[float] = None,):
@@ -95,32 +101,29 @@ class SubstanceStructure(Base):
         sao = structure.smiles_atoms_order
         signature = bytes(smiles_chython(str(structure)))
 
-        if validate_molecule(structure):
-            if (ms := session.scalar(select(molecule.MoleculeStructure).where(molecule.MoleculeStructure.signature == signature))
-            ) is None:
-                struct = molecule.Molecule(structure)
-                session.add(struct)
-                session.flush()
-                mapping = None
-            else:
-                struct = ms.molecule
+        is_organic = validate_molecule(structure)
+        if is_organic:
+            if ms := session.scalar(select(molecule.MoleculeStructure).where(molecule.MoleculeStructure.signature == signature)):
+                component = ms.molecule
                 mapping = dict(zip(ms._fast_mapping, sao))
-            mol = struct
-            non_organic = None
-        else:
-            if (struct := session.scalar(select(molecule.NonOrganic).where(molecule.NonOrganic.signature == signature))) is None:
-                struct = molecule.NonOrganic(structure)
-                session.add(struct)
+            else:
+                component = molecule.Molecule(structure, session=session)
+                session.add(component)
                 session.flush()
                 mapping = None
+        else:
+            if component := session.scalar(select(molecule.NonOrganic).where(molecule.NonOrganic.signature == signature)):
+                mapping = dict(zip(component._fast_mapping, sao))
             else:
-                mapping = dict(zip(struct._fast_mapping, sao))
-            mol = None
-            non_organic = struct
+                component = molecule.NonOrganic(structure)
+                session.add(component)
+                session.flush()
+                mapping = None
         mapping = list(mapping.items()) if mapping else None
 
-        super().__init__(molar_fraction=molar_fraction, molecule=mol, _mapping=mapping,
-                         non_organic=non_organic, substance=substance)
+        super().__init__(molar_fraction=molar_fraction, _mapping=mapping, substance=substance,
+                         component_id=component.id, component_type='molecule' if is_organic else 'non_organic')
+
 
     @cached_property
     def structure(self):

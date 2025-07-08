@@ -49,14 +49,17 @@ class Molecule(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     structures: Mapped[list['MoleculeStructure']] = relationship(back_populates="molecule", cascade="save-update")
-    substances: Mapped[list['SubstanceStructure']] = relationship(back_populates="molecule")
+    substances = relationship('SubstanceStructure',
+        primaryjoin="and_(SubstanceStructure.component_type=='molecule', foreign(SubstanceStructure.component_id)==Molecule.id)",
+        lazy="dynamic", viewonly=True
+    )
 
-    def __init__(self, mol: Union[MoleculeContainer, str]):
+    def __init__(self, mol: Union[MoleculeContainer, str], session: Session):
         if isinstance(mol, str):
             mol = chython_smiles(mol)
         if not isinstance(mol, MoleculeContainer):
             raise ValueError("chython.MoleculeContainer should be provided")
-        super().__init__(structures=[MoleculeStructure(mol, self)])
+        super().__init__(structures=[MoleculeStructure(mol, self, session=session)])
 
     @cached_property
     def canonic_structure(self) -> 'MoleculeStructure':
@@ -86,7 +89,8 @@ class Molecule(Base):
         substances_cte = (select(SubstanceStructure.substance_id,
                                  molecules_cte.c.molecule_id.label("m"),
                                  molecules_cte.c.t.label("t"))
-                          .join(molecules_cte, SubstanceStructure.molecule_id == molecules_cte.c.molecule_id)
+                          .join(molecules_cte, and_(SubstanceStructure.component_id == molecules_cte.c.molecule_id,
+                                                    SubstanceStructure.component_type == 'molecule'))
                           .cte())
         request = (
             select(*( (reaction.ReactionSubstance.reaction_id, substances_cte.c.m, substances_cte.c.t)
@@ -400,7 +404,10 @@ class NonOrganic(Base):
     smiles: Mapped[str] = mapped_column(nullable=False)
     _structure: Mapped[bytes] = mapped_column(nullable=False)
     _fast_mapping: Mapped[tuple[int]] = mapped_column(ARRAY(Integer))
-    substances: Mapped[list['SubstanceStructure']] = relationship(back_populates="non_organic")
+    substances = relationship('SubstanceStructure',
+                              primaryjoin="and_(SubstanceStructure.component_type=='non_organic', foreign(SubstanceStructure.component_id)==NonOrganic.id)",
+                              lazy="dynamic", viewonly=True
+                              )
 
     def __init__(self, mol: Union[bytes, MoleculeContainer], /, *, signature: Optional[bytes] = None,
                  smiles: Optional[str] = None, fast_mapping: Optional[List[int]] = None):

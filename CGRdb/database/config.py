@@ -50,7 +50,7 @@ class Config(Base):
         self._cache = {}
 
     def get(self, key, session: Session = None):
-        if key in ('__path__','_sa_instance_state'):
+        if key in ('__path__','_sa_instance_state', '_cache'):
             raise AttributeError
         elif key in self._cache:
             return self._cache[key]
@@ -60,8 +60,8 @@ class Config(Base):
             if s is None:
                 raise RuntimeError("Object is not bound to a session and no session provided.")
             result = s.scalar(select(Config).where(Config.key == key))
-            self._cache[key] = result
-            return result
+            self._cache[key] = result.value
+            return result.value
 
     def preload(self, session: Session = None) -> None:
         s = object_session(self) if session is None or not isinstance(session, Session) \
