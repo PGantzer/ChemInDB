@@ -133,7 +133,8 @@ class Reaction(Base):
         if ordered:
             request = request.order_by(grouped_subq.c.t.desc())
 
-        return return_stmt_result_or_err(request, request_only, session)
+        return return_stmt_result_or_err(request, request_only, session,
+                                         postprocess=self.__postprocess_substructures)
 
 
     def substructures(self: Union[ReactionContainer, "Reaction"], ordered: bool = False,
@@ -182,7 +183,15 @@ class Reaction(Base):
         if ordered:
             request = request.order_by(grouped_subq.c.t.desc())
 
-        return return_stmt_result_or_err(request, request_only, session)
+        return return_stmt_result_or_err(request, request_only, session,
+                                         postprocess=self.__postprocess_substructures)
+
+
+    @staticmethod
+    def __postprocess_substructures(result, session: Session):
+        for reaction, mol_ids, tanimoto in result:
+            molecules = [session.get(molecule.Molecule, idx) for idx in mol_ids if idx is not None]
+            yield reaction, molecules, tanimoto
 
 
 class ReactionSubstance(Base):
