@@ -19,11 +19,15 @@
 #
 from chython import MoleculeContainer, smiles
 from datasketch import MinHashLSH
+from hashlib import sha512
 organic_set = {'B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'}
 
 
 def get_canonic_signature(mol: MoleculeContainer):
-    return bytes(smiles(str(mol)))
+    return sha512(bytes(smiles(str(mol)))).hexdigest()
+
+def get_signature(mol: MoleculeContainer):
+    return sha512(bytes(mol)).hexdigest()
 
 
 def validate_molecule(mol):
@@ -44,4 +48,4 @@ class MinHashLSH(MinHashLSH):
         return self.hashfunc(int.from_bytes(hs.byteswap().data, 'big'))
 
 
-__all__ = ['validate_molecule', 'MinHashLSH', 'get_canonic_signature']
+__all__ = ['validate_molecule', 'MinHashLSH', 'get_signature', 'get_canonic_signature']

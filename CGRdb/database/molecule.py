@@ -21,7 +21,7 @@
 from .config import Config, Engine, Base, return_stmt_result_or_err
 from . import reaction
 from .indexes import MoleculeSimilarityIndex
-from ..utils import get_canonic_signature
+from ..utils import get_canonic_signature, get_signature
 
 from functools import cached_property, partial
 from pickle import dumps, loads
@@ -331,9 +331,9 @@ class MoleculeStructure(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     molecule_id: Mapped[int] = mapped_column(ForeignKey("molecule.id"))
     molecule: Mapped['Molecule'] = relationship(back_populates="structures")
-    signature: Mapped[bytes] = mapped_column(unique=True)
+    signature: Mapped[str] = mapped_column(unique=True)
     smiles: Mapped[str]
-    fingerprint: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    fingerprint: Mapped[list[int]] = mapped_column(ARRAY(Integer), deferred=True)
     fingerprint_len: Mapped[int]
     is_canonic: Mapped[bool]
     structure_type: Mapped[str | None] #to define tautomers etc
@@ -385,7 +385,7 @@ class MoleculeStructure(Base):
         if not signature:
             if isinstance(mol, str):
                 mol = chython_smiles(mol)
-            signature = bytes(mol)
+            signature = get_signature(mol)
         return session.scalar(select(MoleculeStructure).where(MoleculeStructure.signature == signature))
 
     def unload(self):
@@ -400,7 +400,7 @@ class NonOrganic(Base):
     __tablename__ = 'non_organic'
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    signature: Mapped[bytes] = mapped_column(unique=True)
+    signature: Mapped[str] = mapped_column(unique=True)
     smiles: Mapped[str] = mapped_column(nullable=False)
     _structure: Mapped[bytes] = mapped_column(nullable=False)
     _fast_mapping: Mapped[tuple[int]] = mapped_column(ARRAY(Integer))
@@ -438,7 +438,7 @@ class NonOrganic(Base):
         if not signature:
             if isinstance(mol, str):
                 mol = chython_smiles(mol)
-            signature = bytes(mol)
+            signature = get_signature(mol)
         return session.scalar(select(cls).where(cls.signature == signature))
 
 

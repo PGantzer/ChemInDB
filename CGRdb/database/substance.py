@@ -20,7 +20,7 @@
 
 from .config import Base
 from . import molecule
-from ..utils import validate_molecule
+from ..utils import validate_molecule, get_canonic_signature
 
 from collections.abc import Iterable as abcIterable
 from functools import cached_property, reduce
@@ -99,7 +99,7 @@ class SubstanceStructure(Base):
             raise TypeError('molar_fraction should be of float type')
 
         sao = structure.smiles_atoms_order
-        signature = bytes(smiles_chython(str(structure)))
+        signature = get_canonic_signature(structure)
 
         is_organic = validate_molecule(structure)
         if is_organic:
