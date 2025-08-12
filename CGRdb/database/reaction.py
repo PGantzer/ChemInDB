@@ -27,7 +27,7 @@ from sqlalchemy.orm import mapped_column, Mapped, relationship, Session, object_
 from sqlalchemy.sql.schema import ForeignKey
 from sqlalchemy.sql import select, union_all, func, intersect
 
-from .config import Base, session, return_stmt_result_or_err
+from .config import Base, return_stmt_result_or_err
 from . import substance, molecule
 from ..utils import validate_molecule
 

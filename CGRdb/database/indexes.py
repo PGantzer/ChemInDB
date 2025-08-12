@@ -24,7 +24,7 @@ from datasketch import MinHash
 from datasketch.lsh import _optimal_param
 from tqdm import tqdm
 
-from .config import Config, Base, session
+from .config import Config, Base
 from ..utils import MinHashLSH
 from uuid import uuid4
 from collections import namedtuple
@@ -76,7 +76,7 @@ def molecule_similarity_idx_create(session: Session):
     session.commit()
 
     print("Creating LSH index...")
-    stmt = select(MoleculeStructure.id, MoleculeStructure.fingerprint)
+    stmt = select(MoleculeStructure.id, MoleculeStructure.fingerprint).execution_options(yield_per=1000)
     for idx, fingerprint in tqdm(session.execute(stmt)):
         h = MinHash(num_perm=num_permute, hashfunc=hash)
         h.update_batch(fingerprint)

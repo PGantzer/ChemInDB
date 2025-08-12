@@ -380,7 +380,7 @@ class MoleculeStructure(Base):
     @staticmethod
     def get(session: Session, signature: bytes = None, mol: Optional[Union[str, MoleculeContainer]] = None):
         if ((not mol or (not isinstance(mol, str) and not isinstance(mol, MoleculeContainer)))
-                and (not signature or not isinstance(signature, bytes))):
+                and (not signature or not isinstance(signature, str))):
             raise TypeError('Signature or chython.MoleculeContainer container or SMILES string expected')
         if not signature:
             if isinstance(mol, str):
