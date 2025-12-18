@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 #
+#  Copyright 2025 Philippe Gantzer <p.gantzer@icredd.hokudai.ac.jp>
 #  Copyright 2021 Timur Gimadiev <timur.gimadiev@gmail.com>
 #  Copyright 2021 Ramil Nugmanov <nougmanoff@protonmail.com>
-#  This file is part of CGRdb.
+#  This file is part of ChemInDB, based on CGRdb.
 #
-#  CGRdb is free software; you can redistribute it and/or modify
+#  ChemInDB is free software; you can redistribute it and/or modify
 #  it under the terms of the GNU Lesser General Public License as published by
 #  the Free Software Foundation; either version 3 of the License, or
 #  (at your option) any later version.
@@ -22,7 +23,7 @@ from sqlalchemy.orm import object_session, mapped_column, registry, DeclarativeB
 from sqlalchemy.types import JSON
 from sqlalchemy.sql import select
 
-## HINT: session and Engire are not available here anymore, please define them in your own script
+## HINT: session and Engine are not available here anymore, please define them in your own script
 ## For instance:
 # from sqlalchemy import create_engine
 # from sqlalchemy.orm import scoped_session, sessionmaker
