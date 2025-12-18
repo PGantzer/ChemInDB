@@ -25,8 +25,8 @@ from ..utils import validate_molecule, get_canonic_signature
 from collections.abc import Iterable as abcIterable
 from functools import cached_property, reduce
 from operator import or_
-from typing import Tuple, Iterable, Union, Dict, List, Optional, Required
-from chython import MoleculeContainer, smiles as smiles_chython
+from typing import Tuple, Iterable, Union, Dict, List, Optional
+from chython import MoleculeContainer
 
 from sqlalchemy.types import ARRAY, Integer, Enum
 from sqlalchemy.orm import mapped_column, Mapped, relationship, Session
@@ -37,7 +37,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .molecule import Molecule, NonOrganic
     from .reaction import ReactionSubstance
-
 
 
 class Substance(Base):
@@ -53,7 +52,7 @@ class Substance(Base):
         """
         :param substance:
         """
-        args_init = {'name':name} if name else {}
+        args_init: Dict[str, Optional[str, List]] = {'name':name} if name else {}
         components = []
 
         if not isinstance(substance, abcIterable):
@@ -80,7 +79,7 @@ class SubstanceStructure(Base):
     _mapping: Mapped[Dict[int, int] | None] = mapped_column(ARRAY(Integer))
     substance_id: Mapped[int] = mapped_column(ForeignKey("substance.id"))
     substance: Mapped['Substance'] = relationship(back_populates='components')
-    component_id: Mapped['int'] = Column(Integer)
+    component_id: Mapped[int] = Column(Integer)
     component_type: Mapped[str | None] = Column(Enum("molecule", "non_organic", name='component_types', validate_strings=True))
 
     molecule: Mapped["Molecule | None"] = relationship('Molecule', uselist=False,

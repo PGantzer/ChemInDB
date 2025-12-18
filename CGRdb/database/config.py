@@ -18,16 +18,18 @@
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 
-from sqlalchemy import create_engine
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import (scoped_session, sessionmaker, object_session,
-                            mapped_column, registry, DeclarativeBase, Mapped, Session)
-from sqlalchemy.types import INTEGER, CHAR, VARCHAR, DATETIME, JSON
+from sqlalchemy.orm import object_session, mapped_column, registry, DeclarativeBase, Mapped, Session
+from sqlalchemy.types import JSON
 from sqlalchemy.sql import select
 
-Engine = create_engine("postgresql+psycopg2://postgres:test@localhost:5454/postgres", echo=False)
-session = scoped_session(sessionmaker(autocommit=False, autoflush=False,
-                                      bind=Engine, info={"in_transaction": False}))
+## HINT: session and Engire are not available here anymore, please define them in your own script
+## For instance:
+# from sqlalchemy import create_engine
+# from sqlalchemy.orm import scoped_session, sessionmaker
+# Engine = create_engine("postgresql+psycopg2://postgres:test@localhost:5454/postgres", echo=False)
+# session = scoped_session(sessionmaker(autocommit=False, autoflush=False,
+#                                       bind=Engine, info={"in_transaction": False}))
+
 mapper_registry = registry()
 
 config = {}
@@ -88,4 +90,4 @@ def return_stmt_result_or_err(stmt, request_only:bool = False, session: Session 
         raise RuntimeError("Object is not bound to a session and no session provided.")
 
 
-__all__ = ['Config', 'Engine', 'Base', 'session', 'return_stmt_result_or_err']
+__all__ = ['Config', 'Base', 'return_stmt_result_or_err']

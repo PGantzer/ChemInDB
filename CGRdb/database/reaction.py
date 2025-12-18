@@ -18,7 +18,7 @@
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 from functools import cached_property
-from typing import Optional, Union, List, Dict, Tuple
+from typing import Union, List, Dict, Tuple
 
 from chython.containers import ReactionContainer
 
@@ -36,7 +36,7 @@ class Reaction(Base):
     __tablename__ = "reaction"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    substances: Mapped[list['ReactionSubstance']] = relationship(back_populates='reaction', cascade="save-update") #Set('ReactionSubstance')
+    substances: Mapped[list['ReactionSubstance']] = relationship(back_populates='reaction', cascade="save-update")
     reaction_center: Mapped[str | None]
 
     def __init__(self, reaction: ReactionContainer, session: Session):

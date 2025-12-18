@@ -17,34 +17,9 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
-from pony.orm import PrimaryKey, Required, Set, Optional
-from .config import Entity
 
+from sqlalchemy import PrimaryKeyConstraint
+from sqlalchemy.orm import mapped_column, Mapped
+from .config import Base
 
-class ModificationStamp(Entity):
-    id = PrimaryKey(int, auto=True)
-    fileName = Optional(str)
-    time = Required(str, unique=True)
-
-
-class DataSource(Entity):
-    id = PrimaryKey(int, auto=True)
-    name = Required(str, unique=True)
-    molecules = Set('MoleculeSourceID')
-    reactions = Set('ReactionSourceID')
-
-
-class MoleculeSourceID(Entity):
-    source = Required('DataSource')
-    molecule = Required('Molecule')
-    id = PrimaryKey(source, molecule)
-
-
-class ReactionSourceID(Entity):
-    source = Required('DataSource')
-    reaction = Required('Reaction')
-    id = PrimaryKey(source, reaction)
-
-
-
-__all__ = ['ModificationStamp', 'DataSource', 'MoleculeSourceID', 'ReactionSourceID']
+__all__ = []

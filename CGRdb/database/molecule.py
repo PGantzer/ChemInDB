@@ -18,12 +18,12 @@
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 
-from .config import Config, Engine, Base, return_stmt_result_or_err
+from .config import Config, Base, return_stmt_result_or_err
 from . import reaction
 from .indexes import MoleculeSimilarityIndex
 from ..utils import get_canonic_signature, get_signature
 
-from functools import cached_property, partial
+from functools import cached_property
 from pickle import dumps, loads
 from typing import Union, Optional, List
 from chython.containers import MoleculeContainer
