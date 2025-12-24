@@ -6,30 +6,65 @@ Chemical database for reactions and molecules based on [CGRdb](https://github.co
 
 
 ## Installation
-### Install the database
-We recommend using Postgres database. You can install it by yourself or use the docker-compose.yaml to set it up.
-Password, user and port can be changed in docker-compose.yaml.
-
-Make sure docker is installed on your machine, navigate to the chemindb folder with your terminal and execute
-
-    docker-compose up -d
 
 ### Library installation
 Setting up a virtual environment is strongly recommended to avoid conflicts.
-ChemInDB can then be installed using PyPi or cloning the repository.
+ChemInDB can then be installed using PyPi or cloning the repository from git.
 
 #### Using PyPi
+```bash
+pip install -i https://test.pypi.org/simple/ chemindb
+```
+#### Using cloned repository
+```bash
+git clone https://github.com/PGantzer/ChemInDB.git
+cd ChemInDB
+pip install -U -e .
+```
+### Database setting
+Database is storing ChemInDB information, it needs to be set up at installation and migrated when the library is updated.
+Currently, the workflow and the migrations are tailored for PostgresSQL database.
+#### Install the database
+You can install the PostgresDB by yourself or use the docker-compose.yaml to set it up.
+Password, user and port can be changed in docker-compose.yaml.
+Make sure docker is installed on your machine, navigate to the chemindb folder with your terminal and execute
+```bash
+docker-compose up -d
+```
+#### Alembic setting and database initialisation
+Alembic is a database migration tool allowing to modify the database architecture to fit ChemInDB updates. It also creates the first database scheme.
+First, please copy [example.env](./example.env) to .env (no filename before the dot) at the path of your installation and modify it content to fit your database settings.
 
-    pip install -i https://test.pypi.org/simple/ chemindb
+Please be sure to run your alembic scripts from the same path as the .env file.
 
-#### Cloning the repository
+##### ChemInDB installed through pypi
+After installing ChemInDB and the database, as well as after each ChemInDB package update, please open a python terminal in your environment and at your installation path
+and type the following command to perform the pre-computed databases modifications:
+```python
+from chemindb.migrations.config import run_alembic_upgrade
+run_alembic_upgrade()
+```
+##### ChemInDB installed through git
+This installation type allows you to have more control on the migrations, especially to run your own migrations in the case you are modifying the package.
+- The commun alembic commands can be performed in the terminal
+- Alembic configuration files are located in [alembic.ini](./alembic.ini) and [pyproject.toml](./pyproject.toml)
+- You might want to modify or remove the pre-computed migrations in [./chemindb/migrations/versions](./chemindb/migrations/versions) to fit your installation
 
-    git clone https://github.com/PGantzer/ChemInDB.git
-    cd ChemInDB
-    pip install -U -e .
+
 
 
 ## Usage
-Please use jupyter notebooks from examples folder to upload data and test functionality, other
-documentation in progress.
+Basic usage is the following, replace default database settings in `create_engine()` if needed:
+```python
+from sqlalchemy import create_engine
+from sqlalchemy.orm import scoped_session, sessionmaker
+Engine = create_engine("postgresql+psycopg2://postgres:example@localhost:5454/test", echo=False)
+session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=Engine, info={"in_transaction": False}))
+
+with session() as s:
+    # [do something...]
+    pass
+```
+
+Please use jupyter notebooks from examples folder to upload data and test functionality, other documentation in progress.
 
