@@ -3,8 +3,8 @@ from alembic.config import Config
 from alembic import command
 from importlib.resources import files
 
-config_path = os.path.abspath(os.path.dirname(files('chemindb'))+"/pyproject.toml")
-alembic_cfg = Config(toml_file=config_path)
+config_path = os.path.abspath(os.path.dirname(files('chemindb'))+"/chemindb/migrations/alembic.ini")
+alembic_cfg = Config(config_path)
 
 def run_alembic_upgrade():
     """

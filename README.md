@@ -41,14 +41,15 @@ Please be sure to run your alembic scripts from the same path as the .env file.
 After installing ChemInDB and the database, as well as after each ChemInDB package update, please open a python terminal in your environment and at your installation path
 and type the following command to perform the pre-computed databases modifications:
 ```python
-from chemindb.migrations.config import run_alembic_upgrade
+from chemindb.migrations.scripts import run_alembic_upgrade
 run_alembic_upgrade()
 ```
 ##### ChemInDB installed through git
-This installation type allows you to have more control on the migrations, especially to run your own migrations in the case you are modifying the package.
+You can perform the migrations as above, but this installation type also allows you to have more control on the migrations,
+especially to run your own migrations in the case you are modifying the package.
 - The commun alembic commands can be performed in the terminal
-- Alembic configuration files are located in [alembic.ini](./alembic.ini) and [pyproject.toml](./pyproject.toml)
-- You might want to modify or remove the pre-computed migrations in [./chemindb/migrations/versions](./chemindb/migrations/versions) to fit your installation
+- Alembic configuration file is located in [alembic.ini](./alembic.ini) and/or [chemindb/migrations/alembic.ini](./chemindb/migrations/alembic.ini)
+- You might want to modify or remove the pre-computed migrations availble in [chemindb/migrations/versions](./chemindb/migrations/versions) to fit your installation
 
 
 
