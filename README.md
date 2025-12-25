@@ -1,11 +1,14 @@
 # ChemInDB
-Chemical database for reactions and molecules based on [CGRdb](https://github.com/TimurGimadiev/CGRdb2).
+Chemical database for reactions and molecules based on [CGRdb](https://github.com/TimurGimadiev/CGRdb2). \
+Compared to CGRdb, the databases migrations required after modifying the library code can be performed, allowing to use ChemInDB in situations where the code evolves.
+It is also using the more recent and maintained [chython](https://github.com/chython/chython) library to process chemical structures. However, CGR structures are not anymore handled.
 
 > [!CAUTION]
-> This package is in development.
+> This package is still in development and unexpected situations might happen.
 
 
 ## Installation
+Installation is composed of two parts: installation of the library and installation of the database.
 
 ### Library installation
 Setting up a virtual environment is strongly recommended to avoid conflicts.
@@ -22,7 +25,7 @@ cd ChemInDB
 pip install -U -e .
 ```
 ### Database setting
-Database is storing ChemInDB information, it needs to be set up at installation and migrated when the library is updated.
+Since an external database is storing ChemInDB information, it needs to be set up at installation and migrated when the library is updated.
 Currently, the workflow and the migrations are tailored for PostgresSQL database.
 #### Install the database
 You can install the PostgresDB by yourself or use the docker-compose.yaml to set it up.
@@ -67,5 +70,6 @@ with session() as s:
     pass
 ```
 
-Please use jupyter notebooks from examples folder to upload data and test functionality, other documentation in progress.
+### Tutorials
+Please use jupyter notebooks located in [examples](./examples) folder to upload data and test functionalities, other documentation is in progress.
 
