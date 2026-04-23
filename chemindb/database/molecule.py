@@ -113,7 +113,8 @@ class Molecule(Base):
     def get(session: Session, mol: MoleculeContainer):
         if not isinstance(mol, MoleculeContainer):
             raise ValueError("chython.MoleculeContainer should be provided")
-        return MoleculeStructure.get(session, signature=get_canonic_signature(mol)).molecule
+        ms = MoleculeStructure.get(session, signature=get_canonic_signature(mol))
+        return ms.molecule if ms else None
 
     def reactions(self, is_product: Optional[bool] = None, request_only=False):
         return self.get_reactions_with(self.canonic_structure.structure, is_product=is_product,
