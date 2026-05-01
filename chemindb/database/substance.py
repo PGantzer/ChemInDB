@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 #
-#  Copyright 2025 Philippe Gantzer <p.gantzer@icredd.hokudai.ac.jp>
+#  Copyright 2025-2026 Philippe Gantzer <p.gantzer@icredd.hokudai.ac.jp>
 #  Copyright 2021 Timur Gimadiev <timur.gimadiev@gmail.com>
 #  Copyright 2021 Ramil Nugmanov <nougmanoff@protonmail.com>
 #  This file is part of ChemInDB, based on CGRdb.
@@ -31,8 +31,8 @@ from chython import MoleculeContainer
 
 from sqlalchemy.types import ARRAY, Integer, Enum
 from sqlalchemy.orm import mapped_column, Mapped, relationship, Session
-from sqlalchemy.sql.schema import ForeignKey, Column
-from sqlalchemy import select
+from sqlalchemy.sql import func, select
+from sqlalchemy.sql.schema import ForeignKey, Column, Index
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -78,7 +78,7 @@ class SubstanceStructure(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     molar_fraction: Mapped[float | None]
     _mapping: Mapped[Dict[int, int] | None] = mapped_column(ARRAY(Integer))
-    substance_id: Mapped[int] = mapped_column(ForeignKey("substance.id"))
+    substance_id: Mapped[int] = mapped_column(ForeignKey("substance.id"), index=True)
     substance: Mapped['Substance'] = relationship(back_populates='components')
     component_id: Mapped[int] = Column(Integer)
     component_type: Mapped[str | None] = Column(Enum("molecule", "non_organic", name='component_types', validate_strings=True))
@@ -89,6 +89,8 @@ class SubstanceStructure(Base):
     non_organic: Mapped["NonOrganic | None"] = relationship('NonOrganic', uselist=False, overlaps="molecule",
                                                primaryjoin="and_(SubstanceStructure.component_type == 'non_organic', \
                                                             foreign(SubstanceStructure.component_id) == NonOrganic.id)",)
+
+    __table_args__ = (Index("ix_substance_structure_component", "component_type", "component_id"),)
 
 
     def __init__(self, structure: MoleculeContainer, substance: Substance, session: Session, /, *,

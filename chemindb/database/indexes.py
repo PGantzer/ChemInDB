@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 #
-#  Copyright 2025 Philippe Gantzer <p.gantzer@icredd.hokudai.ac.jp>
+#  Copyright 2025-2026 Philippe Gantzer <p.gantzer@icredd.hokudai.ac.jp>
 #  Copyright 2021 Timur Gimadiev <timur.gimadiev@gmail.com>
 #  Copyright 2021 Ramil Nugmanov <nougmanoff@protonmail.com>
 #  This file is part of ChemInDB, based on CGRdb.
@@ -19,22 +19,17 @@
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 import json
-from types import MethodType
-from typing import Iterator, Any
 from datasketch import MinHash
 from datasketch.lsh import _optimal_param
 from tqdm import tqdm
 
 from .config import Config, Base
 from ..utils import MinHashLSH
-from uuid import uuid4
-from collections import namedtuple
 
 from sqlalchemy.types import BigInteger, ARRAY, Integer
-from sqlalchemy.orm import mapped_column, Mapped, selectinload, Session
+from sqlalchemy.orm import mapped_column, Mapped, Session
 from sqlalchemy.sql.schema import PrimaryKeyConstraint
-from sqlalchemy import select, text, delete
-from sqlalchemy.inspection import inspect
+from sqlalchemy import select, delete
 
 
 class MoleculeSimilarityIndex(Base):
@@ -47,17 +42,11 @@ class MoleculeSimilarityIndex(Base):
 
 
 def fingerprint_idx_create(session: Session):
-    print("creation of index for fingerprints")
-    session.execute(text("DROP INDEX if exists idx_molecule_structure;"))
-    session.commit()
-    session.execute(text("CREATE INDEX idx_molecule_structure ON molecule_structure USING GIN(fingerprint);"))
-    session.commit()
-
-    print("creation of index for fingerprint length")
-    session.execute(text("DROP INDEX if exists idx_fingerprint_len;"))
-    session.commit()
-    session.execute(text("CREATE INDEX idx_fingerprint_len ON molecule_structure(fingerprint_len);"))
-    session.commit()
+    # Deprecated - indexes are updated automatically now.
+    # future suggestion:
+    # with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+    #               conn.execute(text("VACUUM ANALYZE molecule_structure"))
+    return True
 
 
 def molecule_similarity_idx_create(session: Session):

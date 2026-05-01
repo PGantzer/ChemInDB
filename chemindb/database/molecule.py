@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 #
-#  Copyright 2025 Philippe Gantzer <p.gantzer@icredd.hokudai.ac.jp>
+#  Copyright 2025-2026 Philippe Gantzer <p.gantzer@icredd.hokudai.ac.jp>
 #  Copyright 2021 Timur Gimadiev <timur.gimadiev@gmail.com>
 #  Copyright 2021 Ramil Nugmanov <nougmanoff@protonmail.com>
 #  This file is part of ChemInDB, based on CGRdb.
@@ -34,9 +34,9 @@ import json
 
 from sqlalchemy.types import INTEGER, CHAR, VARCHAR, DATETIME, JSON, ARRAY, Integer, Float
 from sqlalchemy.orm import mapped_column, Mapped, relationship, aliased, object_session, Session
-from sqlalchemy.sql.schema import ForeignKey, UniqueConstraint
+from sqlalchemy.sql.schema import ForeignKey, UniqueConstraint, Index
 from sqlalchemy.sql import literal, text, distinct
-from sqlalchemy.dialects.postgresql import JSONB, array
+from sqlalchemy.dialects.postgresql import array
 from sqlalchemy import select, func, cast, and_, or_, literal_column, TextClause, ColumnElement, Select
 
 from typing import TYPE_CHECKING
@@ -328,7 +328,10 @@ class Molecule(Base):
 
 class MoleculeStructure(Base):
     __tablename__ = 'molecule_structure'
-    __table_args__ = (UniqueConstraint('is_canonic', 'molecule_id'),)
+    __table_args__ = (UniqueConstraint('is_canonic', 'molecule_id'),
+                      Index('ix_molecule_structure_fingerprint_gin', 'fingerprint',
+                            postgresql_using='gin',),
+                      )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     molecule_id: Mapped[int] = mapped_column(ForeignKey("molecule.id"))
@@ -336,7 +339,7 @@ class MoleculeStructure(Base):
     signature: Mapped[str] = mapped_column(unique=True)
     smiles: Mapped[str]
     fingerprint: Mapped[list[int]] = mapped_column(ARRAY(Integer), deferred=True)
-    fingerprint_len: Mapped[int]
+    fingerprint_len: Mapped[int] = mapped_column(index=True)
     is_canonic: Mapped[bool]
     structure_type: Mapped[str | None] #to define tautomers etc
     _structure: Mapped[bytes]
