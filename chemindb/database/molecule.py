@@ -33,7 +33,7 @@ from datasketch import MinHash
 import json
 
 from sqlalchemy.types import INTEGER, CHAR, VARCHAR, DATETIME, JSON, ARRAY, Integer, Float
-from sqlalchemy.orm import mapped_column, Mapped, relationship, aliased, object_session, Session
+from sqlalchemy.orm import mapped_column, Mapped, relationship, aliased, object_session, Session, joinedload
 from sqlalchemy.sql.schema import ForeignKey, UniqueConstraint, Index
 from sqlalchemy.sql import literal, text, distinct
 from sqlalchemy.dialects.postgresql import array
@@ -113,7 +113,7 @@ class Molecule(Base):
     def get(session: Session, mol: MoleculeContainer):
         if not isinstance(mol, MoleculeContainer):
             raise ValueError("chython.MoleculeContainer should be provided")
-        ms = MoleculeStructure.get(session, signature=get_canonic_signature(mol))
+        ms = MoleculeStructure.get(session, signature=get_canonic_signature(mol), eager_load_mol=True)
         return ms.molecule if ms else None
 
     def reactions(self, is_product: Optional[bool] = None, request_only=False):
@@ -192,7 +192,7 @@ class Molecule(Base):
         if tanimoto_limit is None:
             tanimoto_limit = config.lsh_threshold
         elif not isinstance(tanimoto_limit, float) or 1. <= tanimoto_limit < 0.:
-            raise ValueError("tanimoto_limit can be float from 0 to 1, but {tanimoto_limit, type(tanimoto_limit)} was given")
+            raise ValueError("tanimoto_limit can be float from 0 (excluded) to 1, but {tanimoto_limit, type(tanimoto_limit)} was given")
         if isinstance(self, Molecule):
             cano = self.canonic_structure
             fingerprint = cano.fingerprint
@@ -383,7 +383,7 @@ class MoleculeStructure(Base):
         return MoleculeContainer.unpack(self._structure)
 
     @staticmethod
-    def get(session: Session, signature: bytes = None, mol: Optional[Union[str, MoleculeContainer]] = None):
+    def get(session: Session, signature: Optional[bytes] = None, mol: Optional[Union[str, MoleculeContainer]] = None, eager_load_mol: bool = False,):
         if ((not mol or (not isinstance(mol, str) and not isinstance(mol, MoleculeContainer)))
                 and (not signature or not isinstance(signature, str))):
             raise TypeError('Signature or chython.MoleculeContainer container or SMILES string expected')
@@ -391,7 +391,8 @@ class MoleculeStructure(Base):
             if isinstance(mol, str):
                 mol = chython_smiles(mol)
             signature = get_signature(mol)
-        return session.scalar(select(MoleculeStructure).where(MoleculeStructure.signature == signature))
+        stmt = select(MoleculeStructure).where(MoleculeStructure.signature == signature)
+        return session.scalar(stmt) if not eager_load_mol else session.scalar(stmt.options(joinedload(MoleculeStructure.molecule)))
 
     def unload(self):
         # self._vals_.pop(MoleculeStructure._structure, None)
