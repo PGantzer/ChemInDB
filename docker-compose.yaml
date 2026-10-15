@@ -7,9 +7,9 @@ services:
       POSTGRES_PASSWORD: example
       POSTGRES_DB: test
     ports:
-      - 5432:5432
+      - 5439:5432
     volumes:
-        - pgdata:/var/lib/postgresql/data
+        - pgdata:/var/lib/postgresql/MAJOR/docker
 
   adminer:
     image: adminer
