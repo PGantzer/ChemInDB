@@ -16,7 +16,7 @@ classifiers = [
     'Topic :: Scientific/Engineering :: Chemistry',
     'Topic :: Scientific/Engineering :: Information Analysis',
 ]
-dependencies = ['sqlalchemy>=2', 'chython[default-racer]>=2.4', 'datasketch>=1.8',
+dependencies = ['sqlalchemy>=2', 'chython[default-racer]>=2.4,<3', 'datasketch>=1.8',
                 'psycopg2>=2.9', 'alembic>=1.17', 'python-dotenv>=1.2', 'tqdm>=4']
 
 [build-system]
