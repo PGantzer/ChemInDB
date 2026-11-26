@@ -53,8 +53,8 @@ def molecule_similarity_idx_create(session: Session):
     from .molecule import MoleculeStructure
     config = Config()
     config.preload(session)
-    num_permute = config.get('lsh_num_permute', session, default=64)
-    threshold = config.get('lsh_threshold', session, default=0.7)
+    num_permute = config.get('lsh_num_permute', session)
+    threshold = config.get('lsh_threshold', session)
     lsh = MinHashLSH(threshold=threshold, num_perm=num_permute, hashfunc=hash)
     b, r = _optimal_param(threshold, num_permute, 0.5, 0.5)
     hashranges = [(i * r, (i + 1) * r) for i in range(b)]

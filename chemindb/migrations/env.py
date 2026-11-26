@@ -1,19 +1,28 @@
+import os
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
-
+from dotenv import load_dotenv, find_dotenv
+from sqlalchemy import engine_from_config, pool
+from sqlalchemy.engine import URL
 from alembic import context
 
-from dotenv import dotenv_values
-config_env = dotenv_values()
+load_dotenv(find_dotenv(usecwd=True))   # .env in the current folder or a parent; real env vars win
 
-# this is the Alembic Config object, which provides
-# access to the values within the .ini file in use.
+def _env(name, default=None):
+    value = os.environ.get(name, default)
+    if value is None:
+        raise RuntimeError(f"{name} is not set: define it in .env or as an environment variable")
+    return value
+
+url = URL.create(_env('DB_PROVIDER', 'postgresql+psycopg'), username=_env('DB_USER'),
+                 password=_env('DB_PASSWORD'), host=_env('DB_HOST', 'localhost'),
+                 port=int(_env('DB_PORT', '5432')), database=_env('DB_DATABASE'))
+
 config = context.config
-config.set_main_option('sqlalchemy.url', f"{config_env['DB_PROVIDER']}://{config_env['DB_USER']}:"
-                                         f"{config_env['DB_PASSWORD']}@{config_env['DB_HOST']}:{config_env['DB_PORT']}"
-                                         f"/{config_env['DB_DATABASE']}")
+config.set_main_option('sqlalchemy.url', url.render_as_string(hide_password=False).replace('%', '%%'))
+
+schema = os.environ.get('DB_SCHEMA')
+connect_args = {"options": f"-c search_path={schema}"} if schema else {}
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
@@ -68,6 +77,7 @@ def run_migrations_online() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
 
     with connectable.connect() as connection:

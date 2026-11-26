@@ -4,7 +4,7 @@ Compared to CGRdb, the databases migrations required after modifying the library
 It is also using the more recent and maintained [chython](https://github.com/chython/chython) library to process chemical structures. However, CGR structures are not anymore handled.
 
 > [!CAUTION]
-> Be aware that despites this package was tested, it is still young, and new issues might be discovered.
+> Be aware that despite this package was tested, it is still young, and new issues might be discovered.
 
 
 ## Installation
@@ -29,22 +29,27 @@ cd ChemInDB
 pip install -U -e .
 ```
 ### Database setting
-Since an external database is storing ChemInDB information, it needs to be set up at installation
-and migrated when the library is updated.
+A database is storing ChemInDB information. It needs to be set up at installation
+and migrated when the library is updated.<br/>
 Currently, the workflow and the migrations are tailored for PostgresSQL database.
+
+#### Database credentials
+First, please copy the [example.env](./example.env) file at the path of your installation
+and rename it to .env (no filename before the dot).
+Modify its content to fit to the desired database settings.
+
 #### Install the database
-You can install the PostgresDB by yourself or use the docker-compose.yaml to set it up.
-Password, user and port can be changed in docker-compose.yaml.
-Make sure docker is installed on your machine, navigate to the chemindb folder with your terminal and execute
+An easy way to install the database is to use Docker with the provided docker-compose.yaml file. 
+1. Make sure docker is installed on your machine
+2. Navigate to the chemindb folder with your terminal, or copy the [docker-compose.yaml](./docker-compose.yaml) file
+at your current location.
+3. Execute the following command to create the database
 ```bash
 docker-compose up -d
 ```
-#### Alembic setting and database initialisation
+#### Alembic setting and database initialization
 Alembic is a database migration tool allowing to modify the database architecture to fit ChemInDB updates.
-It also creates the first database scheme.
-First, please copy [example.env](./example.env) to .env (no filename before the dot) at the path
-of your installation and modify it content to fit your database settings.
-
+It also creates the first database scheme. <br/>
 Please be sure to run your alembic scripts from the same path as the .env file.
 
 ##### ChemInDB installed through pypi
@@ -59,9 +64,9 @@ run_alembic_upgrade()
 You can perform the migrations as above, but this installation type also allows you to have
 more control on the migrations, especially to run your own migrations in the case
 you are modifying the package.
-- The commun alembic commands can be performed in the terminal
-- Alembic configuration file is located in [alembic.ini](./alembic.ini) and/or [chemindb/migrations/alembic.ini](./chemindb/migrations/alembic.ini)
-- You might want to modify or remove the pre-computed migrations availble in [chemindb/migrations/versions](./chemindb/migrations/versions) to fit your installation
+- The common alembic commands can be performed in the terminal
+- Alembic configuration file is located in [chemindb/migrations/alembic.ini](./chemindb/migrations/alembic.ini)
+- You might want to modify or remove the pre-computed migrations available in [chemindb/migrations/versions](./chemindb/migrations/versions) to fit your installation
 
 
 
@@ -72,7 +77,7 @@ Basic usage is the following, replace default database settings in `create_engin
 from sqlalchemy import create_engine
 from sqlalchemy.orm import scoped_session, sessionmaker
 Engine = create_engine(
-    "postgresql+psycopg2://postgres:example@localhost:5459/test", echo=False)
+    "postgresql+psycopg://postgres:example@localhost:5459/test", echo=False)
 session = scoped_session(
     sessionmaker(autoflush=False, bind=Engine))
 
@@ -83,9 +88,9 @@ with session() as s:
 
 ### Tutorials
 Jupyter needs to be installed in your environment to run the example notebooks,
-and multiprocessing to fasten the data import:
+and multiprocess to fasten the data import:
 ```bash
-pip install --upgrade notebook multiprocessing
+pip install --upgrade notebook multiprocess
 ```
 Then, please use Jupyter notebooks located in the [examples](./examples) folder
 to upload data and test functionalities. Other documentation is in progress.

@@ -25,7 +25,6 @@ from .indexes import MoleculeSimilarityIndex
 from ..utils import get_canonic_signature, check_tanimoto_limit
 
 from functools import cached_property
-from pickle import dumps, loads
 from typing import Union, Optional, List
 from chython.containers import MoleculeContainer
 from chython import smiles as chython_smiles
@@ -148,7 +147,7 @@ class Molecule(Base):
         filters = []
         for n, (i, j) in enumerate(hashranges, 1):
             subhash = int.from_bytes(h.hashvalues[i:j].byteswap().data, 'big')
-            key_hash = str(hash(subhash))
+            key_hash = hash(subhash)
             filters.append(
                 and_(MoleculeSimilarityIndex.band == n, MoleculeSimilarityIndex.key == key_hash)
             )
@@ -427,12 +426,12 @@ class NonOrganic(Base):
                 smiles = str(mol)
             if signature is None:
                 signature = get_canonic_signature(mol)
-            mol = dumps(mol)
+            mol = mol.pack
         super().__init__(_structure=mol, signature=signature, smiles=smiles, _fast_mapping=fast_mapping)
 
     @cached_property
     def structure(self) -> MoleculeContainer:
-        return loads(self._structure)
+        return MoleculeContainer.unpack(self._structure)
 
 
     @classmethod

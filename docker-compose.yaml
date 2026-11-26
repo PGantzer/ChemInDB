@@ -1,21 +1,21 @@
-# Use postgres/example user/password credentials
 services:
   db:
-    image: postgres
+    image: postgres:18
     restart: always
     environment:
-      POSTGRES_PASSWORD: example
-      POSTGRES_DB: test
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?please set DB_PASSWORD in .env}
+      POSTGRES_DB: ${DB_DATABASE:-test}
     ports:
-      - 5439:5432
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
-        - pgdata:/var/lib/postgresql/MAJOR/docker
+        - pgdata:/var/lib/postgresql
 
   adminer:
     image: adminer
     restart: always
     ports:
-      - 8080:8080
+      - "127.0.0.1:8080:8080"
 
 volumes:
   pgdata:

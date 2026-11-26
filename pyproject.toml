@@ -17,11 +17,12 @@ classifiers = [
     'Topic :: Scientific/Engineering :: Information Analysis',
 ]
 dependencies = ['sqlalchemy>=2', 'datasketch>=1.8',
-                'alembic>=1.17', 'python-dotenv>=1.2', 'tqdm>=4', "psycopg[binary,pool] (>=3.3.9,<4.0.0)", "chython[racer-default] (>2,<3)"]
+                'alembic>=1.17', 'python-dotenv>=1.2', 'tqdm>=4', "psycopg[binary,pool] (>=3.3.9,<4.0.0)", "chython[racer-default] (>=2.24,<3)"]
 
 [dependency-groups]
 notebooks = [
     "notebook",
+    "multiprocess (>=0.70.19,<0.71.0)",
 ]
 
 [tool.poetry.group.notebooks]
