@@ -23,17 +23,18 @@ from sqlalchemy.orm import object_session, mapped_column, registry, DeclarativeB
 from sqlalchemy.types import JSON
 from sqlalchemy.sql import select
 
+from typing import Optional
+
 ## HINT: session and Engine are not available here anymore, please define them in your own script
 ## For instance:
 # from sqlalchemy import create_engine
 # from sqlalchemy.orm import scoped_session, sessionmaker
-# Engine = create_engine("postgresql+psycopg2://postgres:test@localhost:5454/postgres", echo=False)
-# session = scoped_session(sessionmaker(autocommit=False, autoflush=False,
-#                                       bind=Engine, info={"in_transaction": False}))
+# Engine = create_engine("postgresql+psycopg://postgres:test@localhost:5454/postgres", echo=False)
+# session = scoped_session(sessionmaker(autoflush=False, bind=Engine))
 
 mapper_registry = registry()
 
-config = {}
+_MISSING = object()
 
 class Base(DeclarativeBase):
     __abstract__ = True
@@ -50,33 +51,40 @@ class Config(Base):
 
     def __init__(self, *args, **kwargs):
         super().__init__(**kwargs)
-        self._cache = {}
 
-    def get(self, key, session: Session = None):
-        if key in ('__path__','_sa_instance_state', '_cache'):
-            raise AttributeError
-        elif key in self._cache:
-            return self._cache[key]
-        else:
-            s = object_session(self) if session is None or not isinstance(session, Session) \
-                else session
-            if s is None:
-                raise RuntimeError("Object is not bound to a session and no session provided.")
-            result = s.scalar(select(Config).where(Config.key == key))
-            self._cache[key] = result.value
-            return result.value
-
-    def preload(self, session: Session = None) -> None:
-        s = object_session(self) if session is None or not isinstance(session, Session) \
-            else session
+    def _session(self, session):
+        s = session if isinstance(session, Session) else (
+            self.__dict__.get('_bound_session') or object_session(self))
         if s is None:
             raise RuntimeError("Object is not bound to a session and no session provided.")
-        results = s.scalars(select(Config))
-        for r in results:
-            self._cache[r.key] = r.value
+        return s
+
+    def get(self, key, session: Optional[Session] = None, default=_MISSING):
+        cache = self.__dict__.setdefault('_cache', {})  # also works for rows loaded from DB
+        if key in cache:
+            return cache[key]
+        result = self._session(session).scalar(select(Config).where(Config.key == key))
+        if result is None:
+            if default is _MISSING:
+                raise KeyError(f"Config key '{key}' not found in DB")
+            return default
+        cache[key] = result.value
+        return result.value
+
+    def preload(self, session: Optional[Session] = None) -> None:
+        s = self._session(session)
+        self.__dict__['_bound_session'] = s
+        cache = self.__dict__.setdefault('_cache', {})
+        for r in s.scalars(select(Config)):
+            cache[r.key] = r.value
 
     def __getattr__(self, key):
-        return self.get(key)
+        if key.startswith('_'):  # dunders, _repr_html_, _sa_*, ...
+            raise AttributeError(key)
+        try:
+            return self.get(key)
+        except KeyError as e:
+            raise AttributeError(key) from e
 
 def return_stmt_result_or_err(stmt, request_only:bool = False, session: Session = None,
                               scalars: bool = False, postprocess = None):

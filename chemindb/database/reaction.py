@@ -19,9 +19,10 @@
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 from functools import cached_property
-from typing import Union, List, Dict, Tuple
+from typing import Union, List, Dict, Tuple, Optional
 
 from chython.containers import ReactionContainer
+from chython import smiles
 
 from sqlalchemy.types import ARRAY, Integer
 from sqlalchemy.orm import mapped_column, Mapped, relationship, Session, object_session
@@ -75,9 +76,12 @@ class Reaction(Base):
     #     return session.get(Reaction, reaction), [session.get(molecule.Molecule, x) for x in mols], score
 
     @classmethod
-    def get(cls, reaction: ReactionContainer = None, fix_roles: bool = True, request_only: bool = False, session: Session = None):
+    def get(cls, reaction: ReactionContainer|str, fix_roles: bool = True, request_only: bool = False,
+            session: Optional[Session] = None):
+        if isinstance(reaction, str):
+            reaction = smiles(reaction)
         if not isinstance(reaction, ReactionContainer):
-            raise TypeError("chython.ReactionContainer expected as input")
+            raise TypeError('chython.ReactionContainer or reaction SMILES expected as input')
         reactants = []
         for mol in reaction.reactants:
             args = {'m_structure': mol, 'request_only': True, 'is_product': False if fix_roles else None}
@@ -87,7 +91,10 @@ class Reaction(Base):
             args = {'m_structure': mol, 'request_only': True, 'is_product': True if fix_roles else None}
             reactants.append(molecule.Molecule.get_reactions_with(**args) if validate_molecule(mol)
                              else molecule.NonOrganic.get_reactions_with(**args))
-        return return_stmt_result_or_err(intersect(*reactants), request_only, session, True)
+        if not reactants:
+            raise ValueError('The searched reaction does not contain molecules')
+        return return_stmt_result_or_err(select(Reaction).from_statement(intersect(*reactants)),
+                                         request_only, session, True)
 
 
     def similars(self: Union[ReactionContainer, "Reaction"], ordered: bool = False,

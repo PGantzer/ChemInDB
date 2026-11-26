@@ -22,7 +22,7 @@
 from .config import Config, Base, return_stmt_result_or_err
 from . import reaction
 from .indexes import MoleculeSimilarityIndex
-from ..utils import get_canonic_signature, get_signature
+from ..utils import get_canonic_signature, check_tanimoto_limit
 
 from functools import cached_property
 from pickle import dumps, loads
@@ -59,7 +59,7 @@ class Molecule(Base):
         if isinstance(mol, str):
             mol = chython_smiles(mol)
         if not isinstance(mol, MoleculeContainer):
-            raise ValueError("chython.MoleculeContainer should be provided")
+            raise ValueError("chython.MoleculeContainer or SMILES is expected as input mol")
         super().__init__(structures=[MoleculeStructure(mol, self, session=session)])
 
     @cached_property
@@ -169,7 +169,8 @@ class Molecule(Base):
                 cardinality(ARRAY( {fp_array} UNION {fp_pg_array} ))""")
 
         where_clauses = [MoleculeStructure.id.in_(select(subq.c.m)), ]
-        if tanimoto_limit and isinstance(tanimoto_limit, float) and 0 < tanimoto_limit <= 1:
+        if tanimoto_limit:
+            tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
             where_clauses.append(text(f" {similarity_expr.text} >= {tanimoto_limit}"))
         request = (select(Molecule,
                           MoleculeStructure,
@@ -191,8 +192,7 @@ class Molecule(Base):
         config.preload(s)
         if tanimoto_limit is None:
             tanimoto_limit = config.lsh_threshold
-        elif not isinstance(tanimoto_limit, float) or 1. <= tanimoto_limit < 0.:
-            raise ValueError("tanimoto_limit can be float from 0 (excluded) to 1, but {tanimoto_limit, type(tanimoto_limit)} was given")
+        tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
         if isinstance(self, Molecule):
             cano = self.canonic_structure
             fingerprint = cano.fingerprint
@@ -241,6 +241,7 @@ class Molecule(Base):
             where_clauses.append(MoleculeStructure.fingerprint_len.between(len_fp, int(len_fp // 0.1) + 5))
         where_clauses.append(MoleculeStructure.fingerprint.op("@>")(array(fingerprint)))
         if tanimoto_limit:
+            tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
             where_clauses.append(t_expr >= tanimoto_limit)
 
         if not ordered:
@@ -296,8 +297,7 @@ class Molecule(Base):
 
         if tanimoto_limit is None:
             tanimoto_limit = config.lsh_threshold
-        elif not isinstance(tanimoto_limit, float) or 1. <= tanimoto_limit < 0.:
-            raise ValueError(f"tanimoto_limit can be float from 0 to 1, but {tanimoto_limit, type(tanimoto_limit)} was given")
+        tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
         request_pack = self._substructure_all(fingerprint, tanimoto_limit=tanimoto_limit, ordered=ordered)
         return return_stmt_result_or_err(request_pack, request_only, session, False)
 
@@ -383,14 +383,13 @@ class MoleculeStructure(Base):
         return MoleculeContainer.unpack(self._structure)
 
     @staticmethod
-    def get(session: Session, signature: Optional[bytes] = None, mol: Optional[Union[str, MoleculeContainer]] = None, eager_load_mol: bool = False,):
+    def get(session: Session, signature: Optional[str] = None,
+            mol: Optional[Union[str, MoleculeContainer]] = None, eager_load_mol: bool = False,):
         if ((not mol or (not isinstance(mol, str) and not isinstance(mol, MoleculeContainer)))
                 and (not signature or not isinstance(signature, str))):
             raise TypeError('Signature or chython.MoleculeContainer container or SMILES string expected')
         if not signature:
-            if isinstance(mol, str):
-                mol = chython_smiles(mol)
-            signature = get_signature(mol)
+            signature = get_canonic_signature(mol)
         stmt = select(MoleculeStructure).where(MoleculeStructure.signature == signature)
         return session.scalar(stmt) if not eager_load_mol else session.scalar(stmt.options(joinedload(MoleculeStructure.molecule)))
 
@@ -437,14 +436,14 @@ class NonOrganic(Base):
 
 
     @classmethod
-    def get(cls, session: Session, signature: bytes = None, mol: Optional[Union[str, MoleculeContainer]] = None):
+    def get(cls, session: Session, signature: Optional[str] = None, mol: Optional[Union[str, MoleculeContainer]] = None):
         if ((not mol or (not isinstance(mol, str) and not isinstance(mol, MoleculeContainer)))
-                and (not signature or not isinstance(signature, bytes))):
+                and (not signature or not isinstance(signature, str))):
             raise TypeError('Signature or chython.MoleculeContainer container or SMILES string expected')
         if not signature:
             if isinstance(mol, str):
                 mol = chython_smiles(mol)
-            signature = get_signature(mol)
+            signature = get_canonic_signature(mol)
         return session.scalar(select(cls).where(cls.signature == signature))
 
 

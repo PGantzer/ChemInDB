@@ -24,11 +24,8 @@ from hashlib import sha512
 organic_set = {'B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'}
 
 
-def get_canonic_signature(mol: MoleculeContainer):
+def get_canonic_signature(mol: MoleculeContainer | str):
     return sha512(bytes(smiles(str(mol)))).hexdigest()
-
-def get_signature(mol: MoleculeContainer):
-    return sha512(bytes(mol)).hexdigest()
 
 
 def validate_molecule(mol):
@@ -40,6 +37,12 @@ def validate_molecule(mol):
     return True
 
 
+def check_tanimoto_limit(limit):
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 0. < limit <= 1.:
+        raise ValueError(f"tanimoto_limit must be a number in (0, 1], got {limit!r} ({type(limit).__name__})")
+    return float(limit)
+
+
 class MinHashLSH(MinHashLSH):
 
     def _byteswap(self, hs):
@@ -49,4 +52,4 @@ class MinHashLSH(MinHashLSH):
         return self.hashfunc(int.from_bytes(hs.byteswap().data, 'big'))
 
 
-__all__ = ['validate_molecule', 'MinHashLSH', 'get_signature', 'get_canonic_signature']
+__all__ = ['validate_molecule', 'MinHashLSH', 'get_canonic_signature']

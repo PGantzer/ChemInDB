@@ -74,8 +74,7 @@ from sqlalchemy.orm import scoped_session, sessionmaker
 Engine = create_engine(
     "postgresql+psycopg2://postgres:example@localhost:5459/test", echo=False)
 session = scoped_session(
-    sessionmaker(autocommit=False, autoflush=False,
-                 bind=Engine, info={"in_transaction": False}))
+    sessionmaker(autoflush=False, bind=Engine))
 
 with session() as s:
     # [do something...]
