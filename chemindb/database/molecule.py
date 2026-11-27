@@ -327,7 +327,8 @@ class Molecule(Base):
 
 class MoleculeStructure(Base):
     __tablename__ = 'molecule_structure'
-    __table_args__ = (UniqueConstraint('is_canonic', 'molecule_id'),
+    __table_args__ = (Index('uniq_canonic', 'molecule_id', unique=True,
+                            postgresql_where=text('is_canonic')),
                       Index('ix_molecule_structure_fingerprint_gin', 'fingerprint',
                             postgresql_using='gin',),
                       )
