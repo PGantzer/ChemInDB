@@ -86,6 +86,7 @@ class Config(Base):
         except KeyError as e:
             raise AttributeError(key) from e
 
+
 def return_stmt_result_or_err(stmt, request_only:bool = False, session: Session = None,
                               scalars: bool = False, postprocess = None):
     if request_only:
@@ -99,4 +100,19 @@ def return_stmt_result_or_err(stmt, request_only:bool = False, session: Session 
         raise RuntimeError("Object is not bound to a session and no session provided.")
 
 
-__all__ = ['Config', 'Base', 'return_stmt_result_or_err']
+def set_config(session: Session, *, force: bool = False, **values) -> None:
+    from .molecule import MoleculeStructure
+    params_names = {"fingerprint", "lsh_num_permute", "lsh_threshold"}
+    if unknown := set(values) - params_names:
+        raise KeyError(f"Unknown setting(s): {', '.join(sorted(unknown))}")
+    if "fingerprint" in values and not force and session.scalar(select(MoleculeStructure.id).limit(1)):
+        raise RuntimeError("Molecules are already stored with the current fingerprint settings. "
+                           "Changing them makes old and new fingerprints incomparable; pass force=True "
+                           "only if you will recompute all fingerprints.")
+    for key, value in values.items():
+        session.merge(Config(key=key, value=value))
+    session.commit()
+    print("Settings saved. Rebuild the similarity index with molecule_similarity_idx_create(session).")
+
+
+__all__ = ['Config', 'Base', 'return_stmt_result_or_err', 'set_config']

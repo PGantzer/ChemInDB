@@ -19,7 +19,7 @@
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 
-from .config import Base
+from .config import Base, Config
 from . import molecule
 from ..utils import validate_molecule, get_canonic_signature
 
@@ -49,17 +49,23 @@ class Substance(Base):
     reactions: Mapped[list['ReactionSubstance']] = relationship(back_populates='substance', cascade="save-update")
     components: Mapped[list['SubstanceStructure']] = relationship(back_populates='substance', cascade="save-update")
 
-    def __init__(self, substance: Iterable[Tuple[MoleculeContainer, Optional[float]]], session: Session, name=None):
+    def __init__(self, substance: Iterable[Tuple[MoleculeContainer, Optional[float | int]]], session: Session,
+                 name=None, *, config: Optional[Config] = None):
         """
         :param substance:
         """
-        args_init: Dict[str, Optional[str, List]] = {'name':name} if name else {}
+        if not isinstance(session, Session):
+            raise TypeError('Expected SQLAlchemy session object, not {}'.format(type(session)))
+        if not isinstance(substance, abcIterable):
+            raise ValueError("Iterable type consisted of tuples should be provided for substance")
+        if config is None:
+            config = Config()
+
+        args_init = {'name': name} if name else {}
         components = []
 
-        if not isinstance(substance, abcIterable):
-            raise ValueError("Iterable type consisted of tuples should be provided")
         for mol, frac in list(substance):
-            subst = SubstanceStructure(mol, self, session, molar_fraction=frac)
+            subst = SubstanceStructure(mol, self, session, molar_fraction=frac, config=config)
             session.add(subst)
             components.append(subst)
             session.flush()
@@ -94,11 +100,13 @@ class SubstanceStructure(Base):
 
 
     def __init__(self, structure: MoleculeContainer, substance: Substance, session: Session, /, *,
-                 molar_fraction: Optional[float] = None,):
+                 molar_fraction: Optional[float | int] = None, config: Optional[Config] = None):
         if not isinstance(structure, MoleculeContainer):
             raise ValueError('First element of tuple should be CGRtools.MoleculeContainer')
         if molar_fraction is not None and not isinstance(molar_fraction, float):
             raise TypeError('molar_fraction should be of float type')
+        if config is None or not isinstance(config, Config):
+            config = Config()
 
         sao = structure.smiles_atoms_order
         signature = get_canonic_signature(structure)
@@ -109,7 +117,7 @@ class SubstanceStructure(Base):
                 component = ms.molecule
                 mapping = dict(zip(ms._fast_mapping, sao))
             else:
-                component = molecule.Molecule(structure, session=session)
+                component = molecule.Molecule(structure, session=session, config=config)
                 session.add(component)
                 session.flush()
                 mapping = None

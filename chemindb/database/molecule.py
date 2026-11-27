@@ -54,12 +54,17 @@ class Molecule(Base):
         lazy="dynamic", viewonly=True
     )
 
-    def __init__(self, mol: Union[MoleculeContainer, str], session: Session):
+    def __init__(self, mol: Union[MoleculeContainer, str], session: Session, *, config: Optional[Config] = None):
         if isinstance(mol, str):
             mol = chython_smiles(mol)
         if not isinstance(mol, MoleculeContainer):
             raise ValueError("chython.MoleculeContainer or SMILES is expected as input mol")
-        super().__init__(structures=[MoleculeStructure(mol, self, session=session)])
+        if not isinstance(session, Session):
+            raise ValueError("SQLAchemy.Session is expected as input session")
+        if config is None:
+            config = Config()
+        super().__init__(structures=[MoleculeStructure(mol, self, session=session, config=config)])
+
 
     @cached_property
     def canonic_structure(self) -> 'MoleculeStructure':
@@ -182,13 +187,14 @@ class Molecule(Base):
         return request
 
 
-    def similars(self: Union[MoleculeContainer, "Molecule"], ordered: bool = True, request_only=False,
-                 tanimoto_limit: Optional[float] = None, session: Session = None):
+    def similars(self: Union[MoleculeContainer, "Molecule"], ordered: bool = True, request_only: bool = False,
+                 tanimoto_limit: Optional[float | int] = None, session: Optional[Session] = None, config: Optional[Config] = None):
         s = object_session(self) if isinstance(self, Molecule) and (session is None or not isinstance(session, Session)) else session
         if s is None:
             raise RuntimeError("Object is not bound to a session and no session provided.")
-        config = Config()
-        config.preload(s)
+        if config is None:
+            config = Config()
+            config.preload(s)
         if tanimoto_limit is None:
             tanimoto_limit = config.lsh_threshold
         tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
@@ -205,23 +211,25 @@ class Molecule(Base):
         return return_stmt_result_or_err(request_pack, request_only, s, False)
 
 
-    def similars_in_reactions(self, ordered=True, is_product: Optional[bool] = None, request_only=False,
-                              tanimoto_limit: float = None):
+    def similars_in_reactions(self, ordered:bool = True, is_product: Optional[bool] = None, request_only:bool = False,
+                              tanimoto_limit: Optional[float | int] = None):
         s = object_session(self)
         return self.get_similars_in_reactions(self.canonic_structure.structure, s, tanimoto_limit, ordered,
-                                              self.canonic_structure.fingerprint, is_product, request_only)
+                                              is_product, request_only)
 
     @classmethod
-    def get_similars_in_reactions(cls, structure: MoleculeContainer, session: Session, tanimoto_limit: float = None,
-                                  ordered=True, fingerprint=None, is_product: Optional[bool] = None, request_only=False,):
+    def get_similars_in_reactions(cls, structure: MoleculeContainer, session: Optional[Session], tanimoto_limit: Optional[float | int] = None,
+                                  ordered:bool = True, is_product: Optional[bool] = None, request_only:bool = False, config: Optional[Config] = None):
         if not isinstance(structure, MoleculeContainer):
             raise TypeError("Only chython.MoleculeContainer can be used")
-        if session is None:
+        if session is None or not isinstance(session, Session):
             raise RuntimeError("Object is not bound to a session and no session provided.")
+        if config is None:
+            config = Config()
+            config.preload(session)
 
         request_pack = cls.__reactions_from_molecules(
-            request_core=cls.similars(structure, ordered=ordered, request_only=True,
-                                      session=session, tanimoto_limit=tanimoto_limit),
+            request_core=cls.similars(structure, ordered=ordered, request_only=True, session=session, tanimoto_limit=tanimoto_limit, config=config),
             is_product=is_product, ordered=ordered, request_only=request_only)
 
         return return_stmt_result_or_err(request_pack, request_only, session)
@@ -274,7 +282,7 @@ class Molecule(Base):
 
 
     def substructures(self: Union[MoleculeContainer, "Molecule"], ordered=True, request_only=False,
-                     tanimoto_limit: Optional[float] = None, session: Session = None):
+                      tanimoto_limit: Optional[float | int] = None, session: Optional[Session] = None, config: Optional[Config] = None):
         """
         :param ordered: Return substructures ordered by similarity (also similarity limit will be used)
         :param request_only: Option is for internal usage or debugging to see actual sql request
@@ -285,11 +293,12 @@ class Molecule(Base):
         with new similarity limit
         :return: generator like CursorHolder object
         """
-        session = object_session(self) if isinstance(self, Molecule) and (session is None or not isinstance(session, Session)) else session
-        if session is None:
+        s = object_session(self) if isinstance(self, Molecule) and (session is None or not isinstance(session, Session)) else session
+        if s is None:
             raise RuntimeError("Object is not bound to a session and no session provided.")
-        config = Config()
-        config.preload(session)
+        if config is None:
+            config = Config()
+            config.preload(s)
         if isinstance(self, Molecule):
             fingerprint = self.canonic_structure.fingerprint
             query = self.canonic_structure.structure
@@ -303,29 +312,36 @@ class Molecule(Base):
             tanimoto_limit = config.lsh_threshold
         tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
         request_pack = Molecule._substructure_all(fingerprint, tanimoto_limit=tanimoto_limit, ordered=ordered)
-        return return_stmt_result_or_err(request_pack, request_only, session, False,
+        return return_stmt_result_or_err(request_pack, request_only, s, False,
                                          postprocess=partial(Molecule._verified_substructures, query))
 
 
     def substructures_in_reactions(self, ordered=True, tanimoto_limit:float = None,
-                                   is_product: Optional[bool] = None, request_only=False):
+                                   is_product: Optional[bool] = None, request_only=False, config: Optional[Config] = None):
         session = object_session(self)
+        if session is None:
+            raise RuntimeError("Object is not bound to a session and no session provided.")
+        if config is None:
+            config = Config()
+            config.preload(session)
         return self.get_substructures_in_reactions(self.canonic_structure.structure, ordered, tanimoto_limit,
-                                                   is_product, request_only, session)
+                                                   is_product, request_only, session, config=config)
 
     @classmethod
-    def get_substructures_in_reactions(cls, structure: MoleculeContainer, ordered=True, tanimoto_limit:float = None,
-                                       is_product: Optional[bool] = None, request_only=False, session: Session = None):
+    def get_substructures_in_reactions(cls, structure: MoleculeContainer, ordered:bool=True, tanimoto_limit: Optional[float | int] = None,
+                                       is_product: Optional[bool] = None, request_only:bool=False, session: Optional[Session] = None,
+                                       config: Optional[Config] = None):
         if not isinstance(structure, MoleculeContainer):
             raise TypeError("Only chython.MoleculeContainer can be used")
         if session is None or not isinstance(session, Session):
             raise RuntimeError("Object is not bound to a session and no session provided.")
-        config = Config()
-        config.preload(session)
+        if config is None:
+            config = Config()
+            config.preload(session)
 
         request_pack = cls.__reactions_from_molecules(
             request_core=cls.substructures(structure, ordered=ordered, request_only=True,
-                                           tanimoto_limit=tanimoto_limit, session=session),
+                                           tanimoto_limit=tanimoto_limit, session=session, config=config),
             is_product=is_product, request_only=request_only, ordered=ordered)
 
         return return_stmt_result_or_err(request_pack, request_only, session)
@@ -352,8 +368,8 @@ class MoleculeStructure(Base):
     _fast_mapping: Mapped[tuple[int]] = mapped_column(ARRAY(Integer))
 
     def __init__(self, mol: Union[bytes, MoleculeContainer], molecule: Molecule, is_canonic: bool = True, *,
-                 fingerprint: Optional[List[int]] = None, signature: Optional[bytes] = None,
-                 smiles: Optional[str] = None, fast_mapping: Optional[List[int]] = None, session: Session = None):
+                 fingerprint: Optional[List[int]] = None, signature: Optional[bytes] = None, smiles: Optional[str] = None,
+                 fast_mapping: Optional[List[int]] = None, session: Optional[Session] = None, config: Optional[Config] = None):
         if isinstance(mol, bytes):  # low-level. errors not controlled
             if signature is None or fingerprint is None or smiles is None or fast_mapping is None:
                 raise ValueError('for dumps signature, fingerprint, smiles and fast_mapping is required')
@@ -378,7 +394,8 @@ class MoleculeStructure(Base):
             if signature is None:
                 signature = get_canonic_signature(mol)
             if fingerprint is None:
-                config = Config()
+                if config is None:
+                    config = Config()
                 fingerprint = mol.linear_bit_set(**config.get('fingerprint', session))
             mol = mol.pack()
         super().__init__(_structure=mol, fingerprint=fingerprint, fingerprint_len=len(fingerprint), molecule=molecule,

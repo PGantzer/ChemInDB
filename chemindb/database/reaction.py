@@ -29,7 +29,7 @@ from sqlalchemy.orm import mapped_column, Mapped, relationship, Session, object_
 from sqlalchemy.sql.schema import ForeignKey
 from sqlalchemy.sql import select, union_all, func, intersect
 
-from .config import Base, return_stmt_result_or_err
+from .config import Base, return_stmt_result_or_err, Config
 from . import substance, molecule
 from ..utils import validate_molecule
 
@@ -41,19 +41,19 @@ class Reaction(Base):
     substances: Mapped[list['ReactionSubstance']] = relationship(back_populates='reaction', cascade="save-update")
     reaction_center: Mapped[str | None]
 
-    def __init__(self, reaction: ReactionContainer, session: Session):
-        if not session:
-            raise ValueError("session not provided for Reaction initialization")
+    def __init__(self, reaction: ReactionContainer, session: Session, *, config: Optional[Config] = None):
+        if not session or not isinstance(session, Session):
+            raise ValueError("session not provided, or not of type SQLAlchemy.Session, for Reaction initialization")
         rs = []
         if reaction is not None:
             if any(x.connected_components_count > 1 for x in reaction.molecules()):
                 raise ValueError('Each chython.MoleculeContainer should contain only one sole graph(molecule)')
             for x in reaction.reactants:
-                s = ReactionSubstance(substance.Substance(((x, None),), session), False, self)
+                s = ReactionSubstance(substance.Substance(((x, None),), session, config=config), False, self)
                 session.add(s)
                 rs.append(s)
             for x in reaction.products:
-                s = ReactionSubstance(substance.Substance(((x, None),), session), True, self)
+                s = ReactionSubstance(substance.Substance(((x, None),), session, config=config), True, self)
                 session.add(s)
                 rs.append(s)
         session.flush()
