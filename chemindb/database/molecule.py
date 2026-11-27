@@ -21,20 +21,18 @@
 
 from .config import Config, Base, return_stmt_result_or_err
 from . import reaction
-from .indexes import MoleculeSimilarityIndex
+from .indexes import MoleculeSimilarityIndex, lsh_band_keys, check_similarity_index
 from ..utils import get_canonic_signature, check_tanimoto_limit
 
 from functools import cached_property, partial
 from typing import Union, Optional, List
 from chython.containers import MoleculeContainer
 from chython import smiles as chython_smiles
-from datasketch import MinHash
-import json
 
-from sqlalchemy.types import INTEGER, CHAR, VARCHAR, DATETIME, JSON, ARRAY, Integer, Float
-from sqlalchemy.orm import mapped_column, Mapped, relationship, aliased, object_session, Session, joinedload
-from sqlalchemy.sql.schema import ForeignKey, UniqueConstraint, Index
-from sqlalchemy.sql import literal, text, distinct
+from sqlalchemy.types import ARRAY, Integer, Float
+from sqlalchemy.orm import mapped_column, Mapped, relationship, object_session, Session, joinedload
+from sqlalchemy.sql.schema import ForeignKey, Index
+from sqlalchemy.sql import text, distinct, false
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy import select, func, cast, and_, or_, literal_column, TextClause, ColumnElement, Select
 
@@ -146,18 +144,13 @@ class Molecule(Base):
 
     @classmethod
     def __similarity_filtering(cls, fingerprint: list, config: Config) -> ColumnElement:
-        h = MinHash(num_perm=config.lsh_num_permute, hashfunc=hash)
-        hashranges = json.loads(config.hashranges)
-        h.update_batch(fingerprint)
-        filters = []
-        for n, (i, j) in enumerate(hashranges, 1):
-            subhash = int.from_bytes(h.hashvalues[i:j].byteswap().data, 'big')
-            key_hash = hash(subhash)
-            filters.append(
-                and_(MoleculeSimilarityIndex.band == n, MoleculeSimilarityIndex.key == key_hash)
-            )
+        # uses the settings the index was BUILT with, so searches keep working after a settings
+        # change until the next update_similarity_index() rebuilds it
+        built = config.lsh_index_settings
+        keys = lsh_band_keys(fingerprint, built['lsh_num_permute'], config.hashranges)
 
-        return or_(*filters)
+        return or_(*(and_(MoleculeSimilarityIndex.band == n, MoleculeSimilarityIndex.key == k)
+                     for n, k in keys))
 
 
     @classmethod
@@ -195,18 +188,18 @@ class Molecule(Base):
         if config is None:
             config = Config()
             config.preload(s)
+        check_similarity_index(config, s)
+
         if tanimoto_limit is None:
             tanimoto_limit = config.lsh_threshold
         tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
         if isinstance(self, Molecule):
-            cano = self.canonic_structure
-            fingerprint = cano.fingerprint
+            fingerprint = self.canonic_structure.fingerprint
         elif isinstance(self, MoleculeContainer):
             fingerprint = self.linear_bit_set(**config.fingerprint)
-            self = Molecule
         else:
             raise ValueError("Only chython.MoleculeContainer or CGRdb.Molecule")
-        request_pack = self._similarity(fingerprint, config, tanimoto_limit=tanimoto_limit, ordered=ordered)
+        request_pack = Molecule._similarity(fingerprint, config, tanimoto_limit=tanimoto_limit, ordered=ordered)
 
         return return_stmt_result_or_err(request_pack, request_only, s, False)
 
@@ -299,6 +292,7 @@ class Molecule(Base):
         if config is None:
             config = Config()
             config.preload(s)
+
         if isinstance(self, Molecule):
             fingerprint = self.canonic_structure.fingerprint
             query = self.canonic_structure.structure
@@ -311,6 +305,7 @@ class Molecule(Base):
         if tanimoto_limit is None:
             tanimoto_limit = config.lsh_threshold
         tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
+
         request_pack = Molecule._substructure_all(fingerprint, tanimoto_limit=tanimoto_limit, ordered=ordered)
         return return_stmt_result_or_err(request_pack, request_only, s, False,
                                          postprocess=partial(Molecule._verified_substructures, query))
@@ -353,6 +348,8 @@ class MoleculeStructure(Base):
                             postgresql_where=text('is_canonic')),
                       Index('ix_molecule_structure_fingerprint_gin', 'fingerprint',
                             postgresql_using='gin',),
+                      Index('ix_molecule_structure_lsh_pending', 'id',
+                            postgresql_where=text('NOT _lsh_indexed')),
                       )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -366,6 +363,7 @@ class MoleculeStructure(Base):
     structure_type: Mapped[str | None] #to define tautomers etc
     _structure: Mapped[bytes]
     _fast_mapping: Mapped[tuple[int]] = mapped_column(ARRAY(Integer))
+    _lsh_indexed: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     def __init__(self, mol: Union[bytes, MoleculeContainer], molecule: Molecule, is_canonic: bool = True, *,
                  fingerprint: Optional[List[int]] = None, signature: Optional[bytes] = None, smiles: Optional[str] = None,

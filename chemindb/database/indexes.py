@@ -18,7 +18,7 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
-import json
+import warnings
 from datasketch import MinHash
 from datasketch.lsh import _optimal_param
 from tqdm import tqdm
@@ -29,7 +29,10 @@ from ..utils import MinHashLSH
 from sqlalchemy.types import BigInteger, ARRAY, Integer
 from sqlalchemy.orm import mapped_column, Mapped, Session
 from sqlalchemy.sql.schema import PrimaryKeyConstraint
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, update, func
+from sqlalchemy.dialects.postgresql import insert
+
+LSH_LOCK = 734_501
 
 
 class MoleculeSimilarityIndex(Base):
@@ -41,6 +44,37 @@ class MoleculeSimilarityIndex(Base):
     records: Mapped[list[int]] = mapped_column(ARRAY(Integer), nullable=False)
 
 
+def lsh_band_keys(fingerprint, num_perm: int, hashranges) -> list[tuple[int, int]]:
+    """(band, key) pairs of one fingerprint. Used both to build and to search the index,
+    so both always compute keys the same way."""
+    h = MinHash(num_perm=num_perm, hashfunc=hash)
+    h.update_batch(fingerprint)
+    return [(n, hash(int.from_bytes(h.hashvalues[i:j].byteswap().data, 'big')))
+            for n, (i, j) in enumerate(hashranges, 1)]
+
+
+def _lsh_settings(config: Config, session: Session) -> dict:
+    return {'lsh_num_permute': config.get('lsh_num_permute', session),
+            'lsh_threshold': config.get('lsh_threshold', session)}
+
+
+def check_similarity_index(config: Config, session: Session) -> None:
+    from .molecule import MoleculeStructure
+    built = config.get('lsh_index_settings', session, default=None)
+    if built is None:
+        raise RuntimeError("No similarity index yet: run update_similarity_index(session) first.")
+    current = _lsh_settings(config, session)
+    if built != current:
+        warnings.warn(f"LSH settings changed since the similarity index was built (index: {built}, current: {current})."
+                      f"Searches still use the index's settings, run update_similarity_index(session) to rebuild it.")
+
+    pending = session.scalar(select(func.count()).select_from(MoleculeStructure)
+                             .where(MoleculeStructure._lsh_indexed.is_(False)))
+    if pending:
+        warnings.warn(f"{pending} structure(s) are not in the similarity index yet and cannot be found "
+                      "by similarity search: run update_similarity_index(session).")
+
+
 def fingerprint_idx_create(session: Session):
     # Deprecated - indexes are updated automatically now.
     # future suggestion:
@@ -49,33 +83,86 @@ def fingerprint_idx_create(session: Session):
     return True
 
 
-def molecule_similarity_idx_create(session: Session):
+def molecule_similarity_idx_create(session: Session) -> None:
+    if not isinstance(session, Session):
+        raise TypeError("session must be an instance of SQLAlchemy.Session")
+
     from .molecule import MoleculeStructure
+    session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))
     config = Config()
     config.preload(session)
-    num_permute = config.get('lsh_num_permute', session)
-    threshold = config.get('lsh_threshold', session)
+    settings = _lsh_settings(config, session)
+    num_permute, threshold = settings['lsh_num_permute'], settings['lsh_threshold']
     lsh = MinHashLSH(threshold=threshold, num_perm=num_permute, hashfunc=hash)
     b, r = _optimal_param(threshold, num_permute, 0.5, 0.5)
-    hashranges = [(i * r, (i + 1) * r) for i in range(b)]
+    hashranges = [[i * r, (i + 1) * r] for i in range(b)]
 
-    session.execute(delete(MoleculeSimilarityIndex))
-    session.execute(delete(Config).where(Config.key == 'hashranges'))
-    session.commit()
-    session.add(Config(key='hashranges', value=json.dumps(hashranges)))
-    session.commit()
-
-    print("Creating LSH index...")
+    ids = []
     stmt = select(MoleculeStructure.id, MoleculeStructure.fingerprint).execution_options(yield_per=1000)
-    for idx, fingerprint in tqdm(session.execute(stmt)):
+    for idx, fingerprint in tqdm(session.execute(stmt), desc="Creating LSH index..."):
         h = MinHash(num_perm=num_permute, hashfunc=hash)
         h.update_batch(fingerprint)
         lsh.insert(idx, h, check_duplication=False)
+        ids.append(idx)
 
-    print("Uploading LSH tables into DB")
-    for n, ht in tqdm(enumerate(lsh.hashtables, 1)):
-        for key, value in ht._dict.items():
-            session.add(MoleculeSimilarityIndex(band=n, key=key, records=list(value)))
+    session.execute(delete(MoleculeSimilarityIndex))
+    for n, ht in tqdm(enumerate(lsh.hashtables, 1), total=b, desc="Uploading LSH tables into DB"):
+        rows = [dict(band=n, key=key, records=list(value)) for key, value in ht._dict.items()]
+        if rows:
+            session.execute(insert(MoleculeSimilarityIndex), rows)
+    for start in range(0, len(ids), 10_000):
+        session.execute(update(MoleculeStructure)
+                        .where(MoleculeStructure.id.in_(ids[start:start + 10_000]))
+                        .values(_lsh_indexed=True)
+                        .execution_options(synchronize_session=False))
+    session.merge(Config(key='hashranges', value=hashranges))
+    session.merge(Config(key='lsh_index_settings', value=settings))
+    session.commit()
+
+
+def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fraction: float = 0.9) -> None:
+    """Updates the similarity index after adding molecules.
+    Full rebuild when there is no index yet, when the LSH settings changed, or when more than
+    rebuild_fraction of the structures are not indexed; otherwise only the new structures are
+    added, in batches."""
+    from .molecule import MoleculeStructure
+    config = Config()
+    config.preload(session)
+    settings = _lsh_settings(config, session)
+
+    if config.get('lsh_index_settings', session, default=None) != settings:
+        molecule_similarity_idx_create(session)
+
+    session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))
+    pending_filter = MoleculeStructure._lsh_indexed.is_(False)
+    pending = session.scalar(select(func.count()).select_from(MoleculeStructure).where(pending_filter))
+    if not pending:
         session.commit()
 
-__all__ = ['MoleculeSimilarityIndex', 'molecule_similarity_idx_create', 'fingerprint_idx_create',]
+    total = session.scalar(select(func.count()).select_from(MoleculeStructure))
+    if pending > rebuild_fraction * total:
+        session.commit()
+        molecule_similarity_idx_create(session)
+
+    hashranges = config.get('hashranges', session)
+    rows = session.execute(select(MoleculeStructure.id, MoleculeStructure.fingerprint)
+                           .where(pending_filter).order_by(MoleculeStructure.id)).all()
+    for start in tqdm(range(0, len(rows), batch_size), desc="Indexing new structures"):
+        batch = rows[start:start + batch_size]
+        acc = {}
+        for idx, fingerprint in batch:
+            for band_key in lsh_band_keys(fingerprint, settings['lsh_num_permute'], hashranges):
+               acc.setdefault(band_key, []).append(idx)
+        ins = insert(MoleculeSimilarityIndex)
+        session.execute(ins.on_conflict_do_update(
+                            index_elements=['band', 'key'],
+                            set_={'records': func.array_cat(MoleculeSimilarityIndex.records, ins.excluded.records)}),
+                        [dict(band=n, key=k, records=v) for (n, k), v in acc.items()])
+        session.execute(update(MoleculeStructure)
+                        .where(MoleculeStructure.id.in_([i for i, _ in batch]))
+                        .values(_lsh_indexed=True)
+                        .execution_options(synchronize_session=False))
+    session.commit()
+
+__all__ = ['MoleculeSimilarityIndex', 'molecule_similarity_idx_create', 'fingerprint_idx_create', 'update_similarity_index',
+           'lsh_band_keys', 'check_similarity_index']
