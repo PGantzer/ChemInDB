@@ -426,7 +426,7 @@ class NonOrganic(Base):
                 smiles = str(mol)
             if signature is None:
                 signature = get_canonic_signature(mol)
-            mol = mol.pack
+            mol = mol.pack()
         super().__init__(_structure=mol, signature=signature, smiles=smiles, _fast_mapping=fast_mapping)
 
     @cached_property
