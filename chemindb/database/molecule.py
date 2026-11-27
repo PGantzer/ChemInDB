@@ -24,7 +24,7 @@ from . import reaction
 from .indexes import MoleculeSimilarityIndex
 from ..utils import get_canonic_signature, check_tanimoto_limit
 
-from functools import cached_property
+from functools import cached_property, partial
 from typing import Union, Optional, List
 from chython.containers import MoleculeContainer
 from chython import smiles as chython_smiles
@@ -266,6 +266,13 @@ class Molecule(Base):
         return stmt
 
 
+    @staticmethod
+    def _verified_substructures(query: MoleculeContainer, result, _: Session):
+        for m, ms, t in result:
+            if query.is_substructure(ms.structure):
+                yield m, ms, t
+
+
     def substructures(self: Union[MoleculeContainer, "Molecule"], ordered=True, request_only=False,
                      tanimoto_limit: Optional[float] = None, session: Session = None):
         """
@@ -285,20 +292,19 @@ class Molecule(Base):
         config.preload(session)
         if isinstance(self, Molecule):
             fingerprint = self.canonic_structure.fingerprint
-            mol = self.canonic_structure.structure
-
+            query = self.canonic_structure.structure
         elif isinstance(self, MoleculeContainer):
             fingerprint = self.linear_bit_set(**config.fingerprint)
-            mol = self
-            self = Molecule
+            query = self
         else:
-            raise ValueError("Only chython.MoleculeContainer or CGRdb.Molecule")
+            raise TypeError("Expected chython.MoleculeContainer or cheminDB.Molecule")
 
         if tanimoto_limit is None:
             tanimoto_limit = config.lsh_threshold
         tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
-        request_pack = self._substructure_all(fingerprint, tanimoto_limit=tanimoto_limit, ordered=ordered)
-        return return_stmt_result_or_err(request_pack, request_only, session, False)
+        request_pack = Molecule._substructure_all(fingerprint, tanimoto_limit=tanimoto_limit, ordered=ordered)
+        return return_stmt_result_or_err(request_pack, request_only, session, False,
+                                         postprocess=partial(Molecule._verified_substructures, query))
 
 
     def substructures_in_reactions(self, ordered=True, tanimoto_limit:float = None,
