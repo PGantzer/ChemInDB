@@ -45,17 +45,20 @@ class Reaction(Base):
         if not session or not isinstance(session, Session):
             raise ValueError("session not provided, or not of type SQLAlchemy.Session, for Reaction initialization")
         rs = []
-        if reaction is not None:
-            if any(x.connected_components_count > 1 for x in reaction.molecules()):
-                raise ValueError('Each chython.MoleculeContainer should contain only one sole graph(molecule)')
-            for x in reaction.reactants:
-                s = ReactionSubstance(substance.Substance(((x, None),), session, config=config), False, self)
-                session.add(s)
-                rs.append(s)
-            for x in reaction.products:
-                s = ReactionSubstance(substance.Substance(((x, None),), session, config=config), True, self)
-                session.add(s)
-                rs.append(s)
+        if isinstance(reaction, str):
+            reaction = smiles(reaction)
+        if reaction is None or not isinstance(reaction, ReactionContainer) or (not reaction.reactants and not reaction.products):
+            raise ValueError(f"A reaction with at least one molecule is needed, got {type(reaction)}")
+        if any(x.connected_components_count > 1 for x in reaction.molecules()):
+            raise ValueError('Each chython.MoleculeContainer should contain only one sole graph(molecule)')
+        for x in reaction.reactants:
+            s = ReactionSubstance(substance.Substance(((x, None),), session, config=config), False, self)
+            session.add(s)
+            rs.append(s)
+        for x in reaction.products:
+            s = ReactionSubstance(substance.Substance(((x, None),), session, config=config), True, self)
+            session.add(s)
+            rs.append(s)
         session.flush()
         super().__init__(substances=rs)
 
@@ -197,9 +200,10 @@ class Reaction(Base):
 
     @staticmethod
     def __postprocess_substructures(result, session: Session):
-        for reaction, mol_ids, tanimoto in result:
-            molecules = [session.get(molecule.Molecule, idx) for idx in mol_ids if idx is not None]
-            yield reaction, molecules, tanimoto
+        rows = list(result)
+        ids = {i for _, mol_ids, _ in rows for i in mol_ids if i is not None}
+        mols = {m.id: m for m in session.scalars(select(molecule.Molecule).where(molecule.Molecule.id.in_(ids)))}
+        return iter([(r, [mols[i] for i in mol_ids if i is not None], t) for r, mol_ids, t in rows])
 
 
 class ReactionSubstance(Base):

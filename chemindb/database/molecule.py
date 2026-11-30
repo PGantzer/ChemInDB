@@ -103,9 +103,9 @@ class Molecule(Base):
             .join(substances_cte, reaction.ReactionSubstance.substance_id == substances_cte.c.substance_id)
             .join(Molecule, Molecule.id == substances_cte.c.m)
         )
-        request = cls.__role_filter(request, is_product)
+        request = cls.__role_filter(request, is_product).distinct()
         if ordered:
-            request = request.distinct().order_by(substances_cte.c.t.desc())
+            request = request.order_by(substances_cte.c.t.desc())
         return request
 
 

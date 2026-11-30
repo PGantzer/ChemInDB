@@ -102,9 +102,14 @@ class SubstanceStructure(Base):
     def __init__(self, structure: MoleculeContainer, substance: Substance, session: Session, /, *,
                  molar_fraction: Optional[float | int] = None, config: Optional[Config] = None):
         if not isinstance(structure, MoleculeContainer):
-            raise ValueError('First element of tuple should be CGRtools.MoleculeContainer')
-        if molar_fraction is not None and not isinstance(molar_fraction, float):
-            raise TypeError('molar_fraction should be of float type')
+            raise ValueError('First element of tuple should be chython.MoleculeContainer')
+        if molar_fraction is not None:
+            if isinstance(molar_fraction, bool) or not isinstance(molar_fraction, (int, float)):
+                raise TypeError(f'molar_fraction should be a number/float in ]0;1], got {molar_fraction!r}')
+            molar_fraction = float(molar_fraction)
+            if not 0 < molar_fraction <= 1:
+                raise ValueError(f'molar_fraction should be a number/float in ]0;1], got {molar_fraction!r}')
+
         if config is None or not isinstance(config, Config):
             config = Config()
 
@@ -129,7 +134,7 @@ class SubstanceStructure(Base):
                 session.add(component)
                 session.flush()
                 mapping = None
-        mapping = list(mapping.items()) if mapping else None
+        mapping = list(mapping.items()) if mapping and any(k != v for k, v in mapping.items()) else None
 
         super().__init__(molar_fraction=molar_fraction, _mapping=mapping, substance=substance,
                          component_id=component.id, component_type='molecule' if is_organic else 'non_organic')

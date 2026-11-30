@@ -126,23 +126,29 @@ def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fr
     rebuild_fraction of the structures are not indexed; otherwise only the new structures are
     added, in batches."""
     from .molecule import MoleculeStructure
+    if not isinstance(session, Session):
+        raise TypeError("session must be an instance of SQLAlchemy.Session")
+
     config = Config()
     config.preload(session)
     settings = _lsh_settings(config, session)
 
     if config.get('lsh_index_settings', session, default=None) != settings:
         molecule_similarity_idx_create(session)
+        return
 
     session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))
     pending_filter = MoleculeStructure._lsh_indexed.is_(False)
     pending = session.scalar(select(func.count()).select_from(MoleculeStructure).where(pending_filter))
     if not pending:
         session.commit()
+        return
 
     total = session.scalar(select(func.count()).select_from(MoleculeStructure))
     if pending > rebuild_fraction * total:
         session.commit()
         molecule_similarity_idx_create(session)
+        return
 
     hashranges = config.get('hashranges', session)
     rows = session.execute(select(MoleculeStructure.id, MoleculeStructure.fingerprint)
@@ -163,6 +169,7 @@ def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fr
                         .values(_lsh_indexed=True)
                         .execution_options(synchronize_session=False))
     session.commit()
+    return
 
 __all__ = ['MoleculeSimilarityIndex', 'molecule_similarity_idx_create', 'fingerprint_idx_create', 'update_similarity_index',
            'lsh_band_keys', 'check_similarity_index']

@@ -24,6 +24,9 @@ from sqlalchemy.types import JSON
 from sqlalchemy.sql import select
 
 from typing import Optional
+from chython import MoleculeContainer, smiles
+
+from ..utils import check_tanimoto_limit
 
 ## HINT: session and Engine are not available here anymore, please define them in your own script
 ## For instance:
@@ -105,10 +108,21 @@ def set_config(session: Session, *, force: bool = False, **values) -> None:
     params_names = {"fingerprint", "lsh_num_permute", "lsh_threshold"}
     if unknown := set(values) - params_names:
         raise KeyError(f"Unknown setting(s): {', '.join(sorted(unknown))}")
-    if "fingerprint" in values and not force and session.scalar(select(MoleculeStructure.id).limit(1)):
-        raise RuntimeError("Molecules are already stored with the current fingerprint settings. "
-                           "Changing them makes old and new fingerprints incomparable; pass force=True "
-                           "only if you will recompute all fingerprints.")
+    if 'lsh_threshold' in values:
+        values['lsh_threshold'] = check_tanimoto_limit(values['lsh_threshold'])
+    if 'lsh_num_permute' in values:
+        n = values['lsh_num_permute']
+        if isinstance(n, bool) or not isinstance(n, int) or n < 2:
+            raise ValueError(f"lsh_num_permute must be an integer >= 2, got {n!r}")
+    if 'fingerprint' in values:
+        if not force and session.scalar(select(MoleculeStructure.id).limit(1)):
+            raise RuntimeError("Molecules are already stored with the current fingerprint settings. "
+                               "Changing them makes old and new fingerprints incomparable; pass force=True "
+                               "only if you will recompute all fingerprints.")
+        try:
+            MoleculeContainer.linear_bit_set(smiles('CCO'), **values['fingerprint'])
+        except Exception as e:
+            raise ValueError(f"invalid fingerprint settings: {e}")
     for key, value in values.items():
         session.merge(Config(key=key, value=value))
     session.commit()
