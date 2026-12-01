@@ -46,8 +46,8 @@ class Substance(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str | None]
 
-    reactions: Mapped[list['ReactionSubstance']] = relationship(back_populates='substance', cascade="save-update")
-    components: Mapped[list['SubstanceStructure']] = relationship(back_populates='substance', cascade="save-update")
+    reactions: Mapped[list['ReactionSubstance']] = relationship(back_populates='substance', cascade='save-update')
+    components: Mapped[list['SubstanceStructure']] = relationship(back_populates='substance', cascade='save-update', order_by='SubstanceStructure.id')
 
     def __init__(self, substance: Iterable[Tuple[MoleculeContainer, Optional[float | int]]], session: Session,
                  name=None, *, config: Optional[Config] = None):

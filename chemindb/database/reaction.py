@@ -38,7 +38,7 @@ class Reaction(Base):
     __tablename__ = "reaction"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    substances: Mapped[list['ReactionSubstance']] = relationship(back_populates='reaction', cascade="save-update")
+    substances: Mapped[list['ReactionSubstance']] = relationship(back_populates='reaction', cascade='save-update', order_by='ReactionSubstance.id')
 
     def __init__(self, reaction: ReactionContainer, session: Session, *, config: Optional[Config] = None):
         if not session or not isinstance(session, Session):
