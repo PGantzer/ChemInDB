@@ -26,12 +26,12 @@ from ..utils import validate_molecule, get_canonic_signature
 from collections.abc import Iterable as abcIterable
 from functools import cached_property, reduce
 from operator import or_
-from typing import Tuple, Iterable, Union, Dict, List, Optional
+from typing import Tuple, Iterable, Dict, Optional
 from chython import MoleculeContainer
 
 from sqlalchemy.types import ARRAY, Integer, Enum
 from sqlalchemy.orm import mapped_column, Mapped, relationship, Session
-from sqlalchemy.sql import func, select
+from sqlalchemy.sql import select
 from sqlalchemy.sql.schema import ForeignKey, Column, Index
 from typing import TYPE_CHECKING
 
@@ -57,7 +57,7 @@ class Substance(Base):
         if not isinstance(session, Session):
             raise TypeError('Expected SQLAlchemy session object, not {}'.format(type(session)))
         if not isinstance(substance, abcIterable):
-            raise ValueError("Iterable type consisted of tuples should be provided for substance")
+            raise TypeError("Iterable type consisted of tuples should be provided for substance")
         if config is None:
             config = Config()
 
@@ -102,7 +102,7 @@ class SubstanceStructure(Base):
     def __init__(self, structure: MoleculeContainer, substance: Substance, session: Session, /, *,
                  molar_fraction: Optional[float | int] = None, config: Optional[Config] = None):
         if not isinstance(structure, MoleculeContainer):
-            raise ValueError('First element of tuple should be chython.MoleculeContainer')
+            raise TypeError('First element of tuple should be chython.MoleculeContainer')
         if molar_fraction is not None:
             if isinstance(molar_fraction, bool) or not isinstance(molar_fraction, (int, float)):
                 raise TypeError(f'molar_fraction should be a number/float in ]0;1], got {molar_fraction!r}')

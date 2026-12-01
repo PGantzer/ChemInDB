@@ -65,7 +65,7 @@ def check_similarity_index(config: Config, session: Session) -> None:
         raise RuntimeError("No similarity index yet: run update_similarity_index(session) first.")
     current = _lsh_settings(config, session)
     if built != current:
-        warnings.warn(f"LSH settings changed since the similarity index was built (index: {built}, current: {current})."
+        warnings.warn(f"LSH settings changed since the similarity index was built (index: {built}, current: {current}). "
                       f"Searches still use the index's settings, run update_similarity_index(session) to rebuild it.")
 
     pending = session.scalar(select(func.count()).select_from(MoleculeStructure)
@@ -73,14 +73,6 @@ def check_similarity_index(config: Config, session: Session) -> None:
     if pending:
         warnings.warn(f"{pending} structure(s) are not in the similarity index yet and cannot be found "
                       "by similarity search: run update_similarity_index(session).")
-
-
-def fingerprint_idx_create(session: Session):
-    # Deprecated - indexes are updated automatically now.
-    # future suggestion:
-    # with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-    #               conn.execute(text("VACUUM ANALYZE molecule_structure"))
-    return True
 
 
 def molecule_similarity_idx_create(session: Session) -> None:
@@ -171,5 +163,5 @@ def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fr
     session.commit()
     return
 
-__all__ = ['MoleculeSimilarityIndex', 'molecule_similarity_idx_create', 'fingerprint_idx_create', 'update_similarity_index',
+__all__ = ['MoleculeSimilarityIndex', 'molecule_similarity_idx_create', 'update_similarity_index',
            'lsh_band_keys', 'check_similarity_index']

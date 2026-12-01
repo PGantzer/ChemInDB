@@ -39,11 +39,10 @@ class Reaction(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     substances: Mapped[list['ReactionSubstance']] = relationship(back_populates='reaction', cascade="save-update")
-    reaction_center: Mapped[str | None]
 
     def __init__(self, reaction: ReactionContainer, session: Session, *, config: Optional[Config] = None):
         if not session or not isinstance(session, Session):
-            raise ValueError("session not provided, or not of type SQLAlchemy.Session, for Reaction initialization")
+            raise TypeError("session not provided, or not of type SQLAlchemy.Session, for Reaction initialization")
         rs = []
         if isinstance(reaction, str):
             reaction = smiles(reaction)
@@ -72,11 +71,6 @@ class Reaction(Base):
             else:
                 reactants.append(i.structure)
         return ReactionContainer(reactants=reactants, products=products)
-
-    # @classmethod
-    # def __postprocess_list_reactions(cls, result):
-    #     reaction, mols, score = result
-    #     return session.get(Reaction, reaction), [session.get(molecule.Molecule, x) for x in mols], score
 
     @classmethod
     def get(cls, reaction: ReactionContainer|str, fix_roles: bool = True, request_only: bool = False,
@@ -109,7 +103,7 @@ class Reaction(Base):
             reaction = self.structure
             session = object_session(self) if session is None else session
         else:
-            raise TypeError("chython.ReactionContainer or CGRdb.Reaction expected as input")
+            raise TypeError("chython.ReactionContainer or chemindb.Reaction expected as input")
         all_selects = []
         for mol in reaction.reactants:
             if validate_molecule(mol):
@@ -139,7 +133,6 @@ class Reaction(Base):
         request = (select(Reaction,
                           grouped_subq.c.x,
                           grouped_subq.c.t)
-                   # func.array_length(grouped_subq.c.x, 1).label("l")
                    .join(Reaction, Reaction.id == grouped_subq.c.reaction_id))
         if ordered:
             request = request.order_by(grouped_subq.c.t.desc())
@@ -157,7 +150,7 @@ class Reaction(Base):
             reaction = self.structure
             session = object_session(self) if session is None else session
         else:
-            raise TypeError("chython.ReactionContainer or CGRdb.Reaction expected as input")
+            raise TypeError("chython.ReactionContainer or chemindb.Reaction expected as input")
         all_selects = []
         for mol in reaction.reactants:
             if validate_molecule(mol):
@@ -189,7 +182,6 @@ class Reaction(Base):
         request = (select(Reaction,
                           grouped_subq.c.x,
                           grouped_subq.c.t)
-                          # func.array_length(grouped_subq.c.x, 1).label("l")
                    .join(Reaction, Reaction.id == grouped_subq.c.reaction_id))
         if ordered:
             request = request.order_by(grouped_subq.c.t.desc())
@@ -214,7 +206,7 @@ class ReactionSubstance(Base):
     reaction: Mapped['Reaction'] = relationship(back_populates='substances')
     substance_id: Mapped[int] = mapped_column(ForeignKey("substance.id"))
     substance: Mapped['substance.Substance'] = relationship(back_populates='reactions', cascade="save-update")
-    _mapping: Mapped[tuple | None] = mapped_column(ARRAY(Integer))
+    _mapping: Mapped[list[list[int]] | None] = mapped_column(ARRAY(Integer))
 
     def __init__(self, subst: 'substance.Substance', is_product: bool, reaction: Reaction, *,
                  mapping: Union[Dict[int, int], List[Tuple[int, int]], None] = None):

@@ -23,7 +23,7 @@ from sqlalchemy.orm import object_session, mapped_column, registry, DeclarativeB
 from sqlalchemy.types import JSON
 from sqlalchemy.sql import select
 
-from typing import Optional
+from typing import Optional, Any
 from chython import MoleculeContainer, smiles
 
 from ..utils import check_tanimoto_limit
@@ -50,7 +50,7 @@ class Base(DeclarativeBase):
 class Config(Base):
     __tablename__ = 'config'
     key: Mapped[str] = mapped_column(primary_key=True, nullable=False)
-    value: Mapped[any] = mapped_column(JSON, nullable=False)
+    value: Mapped[Any] = mapped_column(JSON, nullable=False)
 
     def __init__(self, *args, **kwargs):
         super().__init__(**kwargs)
@@ -126,7 +126,7 @@ def set_config(session: Session, *, force: bool = False, **values) -> None:
     for key, value in values.items():
         session.merge(Config(key=key, value=value))
     session.commit()
-    print("Settings saved. Rebuild the similarity index with molecule_similarity_idx_create(session).")
+    print("Settings saved. Rebuild the similarity index with update_similarity_index(session).")
 
 
 __all__ = ['Config', 'Base', 'return_stmt_result_or_err', 'set_config']

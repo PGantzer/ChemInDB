@@ -32,14 +32,9 @@ from chython import smiles as chython_smiles
 from sqlalchemy.types import ARRAY, Integer, Float
 from sqlalchemy.orm import mapped_column, Mapped, relationship, object_session, Session, joinedload
 from sqlalchemy.sql.schema import ForeignKey, Index
-from sqlalchemy.sql import text, distinct, false
+from sqlalchemy.sql import text, false
 from sqlalchemy.dialects.postgresql import array
-from sqlalchemy import select, func, cast, and_, or_, literal_column, TextClause, ColumnElement, Select
-
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from .substance import SubstanceStructure
+from sqlalchemy import select, func, cast, and_, or_, literal_column, ColumnElement, Select
 
 
 class Molecule(Base):
@@ -56,9 +51,9 @@ class Molecule(Base):
         if isinstance(mol, str):
             mol = chython_smiles(mol)
         if not isinstance(mol, MoleculeContainer):
-            raise ValueError("chython.MoleculeContainer or SMILES is expected as input mol")
+            raise TypeError("chython.MoleculeContainer or SMILES is expected as input mol")
         if not isinstance(session, Session):
-            raise ValueError("SQLAchemy.Session is expected as input session")
+            raise TypeError("SQLAlchemy.Session is expected as input session")
         if config is None:
             config = Config()
         super().__init__(structures=[MoleculeStructure(mol, self, session=session, config=config)])
@@ -73,12 +68,10 @@ class Molecule(Base):
 
 
     @staticmethod
-    def __role_filter(stmt, is_product: bool = None):  # True for products, False - reactants as in DB
+    def __role_filter(stmt, is_product: Optional[bool] = None):  # True for products, False - reactants as in DB
         if is_product is not None:
             if not isinstance(is_product, bool):
                 raise ValueError("is_product should be boolean (True for product, False for reactant) or None")
-            if isinstance(stmt, TextClause):
-                stmt = text(stmt.text + " WHERE r.is_product = " +("TRUE" if is_product else "FALSE"))
             else:
                 stmt = stmt.where(reaction.ReactionSubstance.is_product == is_product)
         return stmt
@@ -114,7 +107,7 @@ class Molecule(Base):
     @staticmethod
     def get(session: Session, mol: MoleculeContainer):
         if not isinstance(mol, MoleculeContainer):
-            raise ValueError("chython.MoleculeContainer should be provided")
+            raise TypeError("chython.MoleculeContainer should be provided")
         ms = MoleculeStructure.get(session, signature=get_canonic_signature(mol), eager_load_mol=True)
         return ms.molecule if ms else None
 
@@ -198,7 +191,7 @@ class Molecule(Base):
         elif isinstance(self, MoleculeContainer):
             fingerprint = self.linear_bit_set(**config.fingerprint)
         else:
-            raise ValueError("Only chython.MoleculeContainer or CGRdb.Molecule")
+            raise TypeError("Only chython.MoleculeContainer or chemindb.Molecule")
         request_pack = Molecule._similarity(fingerprint, config, tanimoto_limit=tanimoto_limit, ordered=ordered)
 
         return return_stmt_result_or_err(request_pack, request_only, s, False)
@@ -362,7 +355,7 @@ class MoleculeStructure(Base):
     is_canonic: Mapped[bool]
     structure_type: Mapped[str | None] #to define tautomers etc
     _structure: Mapped[bytes]
-    _fast_mapping: Mapped[tuple[int]] = mapped_column(ARRAY(Integer))
+    _fast_mapping: Mapped[list[int]] = mapped_column(ARRAY(Integer))
     _lsh_indexed: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     def __init__(self, mol: Union[bytes, MoleculeContainer], molecule: Molecule, is_canonic: bool = True, *,
@@ -414,13 +407,6 @@ class MoleculeStructure(Base):
         stmt = select(MoleculeStructure).where(MoleculeStructure.signature == signature)
         return session.scalar(stmt) if not eager_load_mol else session.scalar(stmt.options(joinedload(MoleculeStructure.molecule)))
 
-    def unload(self):
-        # self._vals_.pop(MoleculeStructure._structure, None)
-        # self._vals_.pop(MoleculeStructure.fingerprint, None)
-        # self._vals_.pop(MoleculeStructure.smiles, None)
-        # self.__dict__.pop('structure', None)
-        return None
-
 
 class NonOrganic(Base):
     __tablename__ = 'non_organic'
@@ -429,7 +415,7 @@ class NonOrganic(Base):
     signature: Mapped[str] = mapped_column(unique=True)
     smiles: Mapped[str] = mapped_column(nullable=False)
     _structure: Mapped[bytes] = mapped_column(nullable=False)
-    _fast_mapping: Mapped[tuple[int]] = mapped_column(ARRAY(Integer))
+    _fast_mapping: Mapped[list[int]] = mapped_column(ARRAY(Integer))
     substances = relationship('SubstanceStructure',
                               primaryjoin="and_(SubstanceStructure.component_type=='non_organic', foreign(SubstanceStructure.component_id)==NonOrganic.id)",
                               lazy="dynamic", viewonly=True

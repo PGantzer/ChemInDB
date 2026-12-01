@@ -43,7 +43,9 @@ An easy way to install the database is to use Docker with the provided docker-co
 1. Make sure docker is installed on your machine
 2. Navigate to the chemindb folder with your terminal, or copy the [docker-compose.yaml](./docker-compose.yaml) file
 at your current location.
-3. Execute the following command to create the database
+3. Make sure the .env file is within the same folder, or alternatively use `--env-file /path/to/.env`
+in the next step command line.
+4. Execute the following command to create the database
 ```bash
 docker-compose up -d
 ```
@@ -64,10 +66,10 @@ run_alembic_upgrade()
 You can perform the migrations as above, but this installation type also allows you to have
 more control on the migrations, especially to run your own migrations in the case
 you are modifying the package.
-- The common alembic commands can be performed in the terminal
 - Alembic configuration file is located in [chemindb/migrations/alembic.ini](./chemindb/migrations/alembic.ini)
 - You might want to modify or remove the pre-computed migrations available in [chemindb/migrations/versions](./chemindb/migrations/versions) to fit your installation
-
+- The common alembic commands can be performed in the terminal, i.e. 
+  - To migrate, run `alembic -c chemindb/migrations/alembic.ini upgrade head`
 
 
 
@@ -77,7 +79,7 @@ Basic usage is the following, replace default database settings in `create_engin
 from sqlalchemy import create_engine
 from sqlalchemy.orm import scoped_session, sessionmaker
 Engine = create_engine(
-    "postgresql+psycopg://postgres:example@localhost:5459/test", echo=False)
+    "postgresql+psycopg://postgres:example@localhost:5432/test", echo=False)
 session = scoped_session(
     sessionmaker(autoflush=False, bind=Engine))
 

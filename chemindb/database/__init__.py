@@ -18,11 +18,17 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
-from .config import Config, Base
+from .config import Config, Base, set_config
 from .molecule import *
 from .reaction import *
 from .substance import *
 from .indexes import *
 
 
-__all__ = ['Reaction', 'Config', 'Molecule', 'Substance', 'MoleculeStructure', ]
+__all__ = [
+    'Config', 'Base', 'set_config',
+    'Molecule', 'MoleculeStructure', 'NonOrganic',
+    'Reaction', 'ReactionSubstance',
+    'Substance', 'SubstanceStructure',
+    'MoleculeSimilarityIndex', 'molecule_similarity_idx_create', 'update_similarity_index',
+]
