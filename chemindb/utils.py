@@ -27,7 +27,7 @@ organic_set = {'B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'}
 def get_canonic_signature(mol: MoleculeContainer | str):
     if isinstance(mol, str):
         mol = smiles(mol)
-    return sha512(bytes(smiles(str(mol)))).hexdigest()
+    return sha512(str(mol).encode()).hexdigest()
 
 
 def validate_molecule(mol):
