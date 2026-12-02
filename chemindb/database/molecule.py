@@ -32,9 +32,9 @@ from chython import smiles as chython_smiles
 from sqlalchemy.types import ARRAY, Integer, Float
 from sqlalchemy.orm import mapped_column, Mapped, relationship, object_session, Session, joinedload
 from sqlalchemy.sql.schema import ForeignKey, Index
-from sqlalchemy.sql import text, false
-from sqlalchemy.dialects.postgresql import array
-from sqlalchemy import select, func, cast, and_, or_, literal_column, ColumnElement, Select
+from sqlalchemy.sql import text
+from sqlalchemy.dialects.postgresql import array, ARRAY as PG_ARRAY
+from sqlalchemy import select, func, cast, and_, or_, ColumnElement, Select, bindparam
 
 
 class Molecule(Base):
@@ -148,29 +148,16 @@ class Molecule(Base):
 
     @classmethod
     def _similarity(cls, fingerprint: list, config: Config, tanimoto_limit: Optional[float], ordered: bool = True) -> Select:
-        subq = (select(func.distinct(func.unnest(MoleculeSimilarityIndex.records)).label("m"))
-                .where(cls.__similarity_filtering(fingerprint, config)).subquery())
-
-        fp_array = "SELECT UNNEST(molecule_structure.fingerprint)"
-        fp_pg_array = "SELECT UNNEST(ARRAY[" + ",".join(map(str, set(fingerprint))) + "])"
-        similarity_expr = text(f"""
-                cardinality(ARRAY( {fp_array} INTERSECT {fp_pg_array} ))::float 
-                       / 
-                cardinality(ARRAY( {fp_array} UNION {fp_pg_array} ))""")
-
-        where_clauses = [MoleculeStructure.id.in_(select(subq.c.m)), ]
+        fp = sorted({int(x) for x in fingerprint})
+        candidates = (select(func.distinct(func.unnest(MoleculeSimilarityIndex.records)).label("m"))
+                      .where(cls.__similarity_filtering(fp, config)).subquery())
+        shared = func.icount(MoleculeStructure.fingerprint.op('&')(bindparam('fp', fp, type_=PG_ARRAY(Integer))))
+        t = (cast(shared, Float) / (len(fp) + MoleculeStructure.fingerprint_len - shared)).label("t")
+        request = (select(Molecule, MoleculeStructure, t).join(Molecule.structures)
+                   .where(MoleculeStructure.id.in_(select(candidates.c.m))))
         if tanimoto_limit:
-            tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
-            where_clauses.append(text(f" {similarity_expr.text} >= {tanimoto_limit}"))
-        request = (select(Molecule,
-                          MoleculeStructure,
-                          literal_column(similarity_expr.text).label("t"))
-                   .join(Molecule.structures)
-                   .where(and_(*where_clauses)))
-        if ordered:
-            request = request.order_by(literal_column("t").desc())
-
-        return request
+            request = request.where(t >= check_tanimoto_limit(tanimoto_limit))
+        return request.order_by(t.desc()) if ordered else request
 
 
     def similars(self: Union[MoleculeContainer, "Molecule"], ordered: bool = True, request_only: bool = False,
@@ -232,7 +219,7 @@ class Molecule(Base):
         where_clauses = []
         if prefilter:
             where_clauses.append(MoleculeStructure.fingerprint_len.between(len_fp, int(len_fp // 0.1) + 5))
-        where_clauses.append(MoleculeStructure.fingerprint.op("@>")(array(fingerprint)))
+        where_clauses.append(MoleculeStructure.fingerprint.op("OPERATOR(pg_catalog.@>)")(array(fingerprint)))
         if tanimoto_limit:
             tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
             where_clauses.append(t_expr >= tanimoto_limit)
@@ -341,8 +328,6 @@ class MoleculeStructure(Base):
                             postgresql_where=text('is_canonic')),
                       Index('ix_molecule_structure_fingerprint_gin', 'fingerprint',
                             postgresql_using='gin',),
-                      Index('ix_molecule_structure_lsh_pending', 'id',
-                            postgresql_where=text('NOT _lsh_indexed')),
                       )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -356,7 +341,6 @@ class MoleculeStructure(Base):
     structure_type: Mapped[str | None] #to define tautomers etc
     _structure: Mapped[bytes]
     _fast_mapping: Mapped[list[int]] = mapped_column(ARRAY(Integer))
-    _lsh_indexed: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     def __init__(self, mol: Union[bytes, MoleculeContainer], molecule: Molecule, is_canonic: bool = True, *,
                  fingerprint: Optional[List[int]] = None, signature: Optional[bytes] = None, smiles: Optional[str] = None,
