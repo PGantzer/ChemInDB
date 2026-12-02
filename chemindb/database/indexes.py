@@ -28,8 +28,8 @@ from ..utils import MinHashLSH
 
 from sqlalchemy.types import BigInteger, ARRAY, Integer
 from sqlalchemy.orm import mapped_column, Mapped, Session
-from sqlalchemy.sql.schema import PrimaryKeyConstraint
-from sqlalchemy import select, delete, update, func
+from sqlalchemy.sql.schema import PrimaryKeyConstraint, ForeignKey
+from sqlalchemy import select, delete, func
 from sqlalchemy.dialects.postgresql import insert
 
 LSH_LOCK = 734_501
@@ -42,6 +42,12 @@ class MoleculeSimilarityIndex(Base):
     band: Mapped[int]
     key: Mapped[int] = mapped_column(BigInteger)
     records: Mapped[list[int]] = mapped_column(ARRAY(Integer), nullable=False)
+
+
+class SimilarityIndexPending(Base):
+    """Structures not yet in the similarity index; filled by a database trigger on insert."""
+    __tablename__ = "similarity_index_pending"
+    structure_id: Mapped[int] = mapped_column(ForeignKey("molecule_structure.id", ondelete="CASCADE"), primary_key=True)
 
 
 def lsh_band_keys(fingerprint, num_perm: int, hashranges) -> list[tuple[int, int]]:
@@ -68,8 +74,7 @@ def check_similarity_index(config: Config, session: Session) -> None:
         warnings.warn(f"LSH settings changed since the similarity index was built (index: {built}, current: {current}). "
                       f"Searches still use the index's settings, run update_similarity_index(session) to rebuild it.")
 
-    pending = session.scalar(select(func.count()).select_from(MoleculeStructure)
-                             .where(MoleculeStructure._lsh_indexed.is_(False)))
+    pending = session.scalar(select(func.count()).select_from(SimilarityIndexPending))
     if pending:
         warnings.warn(f"{pending} structure(s) are not in the similarity index yet and cannot be found "
                       "by similarity search: run update_similarity_index(session).")
@@ -102,11 +107,9 @@ def molecule_similarity_idx_create(session: Session) -> None:
         rows = [dict(band=n, key=key, records=list(value)) for key, value in ht._dict.items()]
         if rows:
             session.execute(insert(MoleculeSimilarityIndex), rows)
-    for start in range(0, len(ids), 10_000):
-        session.execute(update(MoleculeStructure)
-                        .where(MoleculeStructure.id.in_(ids[start:start + 10_000]))
-                        .values(_lsh_indexed=True)
-                        .execution_options(synchronize_session=False))
+    for start in range(0, len(ids), 10_000): #to avoid passing to many arguments to the DB at once
+        session.execute(delete(SimilarityIndexPending)
+                        .where(SimilarityIndexPending.structure_id.in_(ids[start:start + 10_000])))
     session.merge(Config(key='hashranges', value=hashranges))
     session.merge(Config(key='lsh_index_settings', value=settings))
     session.commit()
@@ -130,8 +133,7 @@ def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fr
         return
 
     session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))
-    pending_filter = MoleculeStructure._lsh_indexed.is_(False)
-    pending = session.scalar(select(func.count()).select_from(MoleculeStructure).where(pending_filter))
+    pending = session.scalar(select(func.count()).select_from(SimilarityIndexPending))
     if not pending:
         session.commit()
         return
@@ -144,7 +146,8 @@ def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fr
 
     hashranges = config.get('hashranges', session)
     rows = session.execute(select(MoleculeStructure.id, MoleculeStructure.fingerprint)
-                           .where(pending_filter).order_by(MoleculeStructure.id)).all()
+                           .join(SimilarityIndexPending, SimilarityIndexPending.structure_id == MoleculeStructure.id)
+                           .order_by(MoleculeStructure.id)).all()
     for start in tqdm(range(0, len(rows), batch_size), desc="Indexing new structures"):
         batch = rows[start:start + batch_size]
         acc = {}
@@ -156,12 +159,10 @@ def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fr
                             index_elements=['band', 'key'],
                             set_={'records': func.array_cat(MoleculeSimilarityIndex.records, ins.excluded.records)}),
                         [dict(band=n, key=k, records=v) for (n, k), v in acc.items()])
-        session.execute(update(MoleculeStructure)
-                        .where(MoleculeStructure.id.in_([i for i, _ in batch]))
-                        .values(_lsh_indexed=True)
-                        .execution_options(synchronize_session=False))
+        session.execute(delete(SimilarityIndexPending)
+                        .where(SimilarityIndexPending.structure_id.in_([i for i, _ in batch])))
     session.commit()
     return
 
-__all__ = ['MoleculeSimilarityIndex', 'molecule_similarity_idx_create', 'update_similarity_index',
-           'lsh_band_keys', 'check_similarity_index']
+__all__ = ['MoleculeSimilarityIndex', 'SimilarityIndexPending',
+           'molecule_similarity_idx_create', 'update_similarity_index', 'lsh_band_keys', 'check_similarity_index']
