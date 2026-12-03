@@ -107,7 +107,7 @@ def molecule_similarity_idx_create(session: Session) -> None:
         rows = [dict(band=n, key=key, records=list(value)) for key, value in ht._dict.items()]
         if rows:
             session.execute(insert(MoleculeSimilarityIndex), rows)
-    for start in range(0, len(ids), 10_000): #to avoid passing to many arguments to the DB at once
+    for start in range(0, len(ids), 10_000): #to avoid passing too many arguments to the DB at once
         session.execute(delete(SimilarityIndexPending)
                         .where(SimilarityIndexPending.structure_id.in_(ids[start:start + 10_000])))
     session.merge(Config(key='hashranges', value=hashranges))

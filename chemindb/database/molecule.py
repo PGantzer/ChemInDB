@@ -33,7 +33,7 @@ from sqlalchemy.types import ARRAY, Integer, Float
 from sqlalchemy.orm import mapped_column, Mapped, relationship, object_session, Session, joinedload
 from sqlalchemy.sql.schema import ForeignKey, Index
 from sqlalchemy.sql import text
-from sqlalchemy.dialects.postgresql import array, ARRAY as PG_ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
 from sqlalchemy import select, func, cast, and_, or_, ColumnElement, Select, bindparam
 
 
@@ -219,7 +219,8 @@ class Molecule(Base):
         where_clauses = []
         if prefilter:
             where_clauses.append(MoleculeStructure.fingerprint_len.between(len_fp, int(len_fp // 0.1) + 5))
-        where_clauses.append(MoleculeStructure.fingerprint.op("OPERATOR(pg_catalog.@>)")(array(fingerprint)))
+        where_clauses.append(
+            MoleculeStructure.fingerprint.op("@>")(bindparam('fp_sub', sorted({int(x) for x in fingerprint}), type_=PG_ARRAY(Integer))))
         if tanimoto_limit:
             tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
             where_clauses.append(t_expr >= tanimoto_limit)
@@ -326,9 +327,10 @@ class MoleculeStructure(Base):
     __tablename__ = 'molecule_structure'
     __table_args__ = (Index('uniq_canonic', 'molecule_id', unique=True,
                             postgresql_where=text('is_canonic')),
-                      Index('ix_molecule_structure_fingerprint_gin', 'fingerprint',
-                            postgresql_using='gin',),
-                      )
+                      Index('ix_molecule_structure_fingerprint_gist', 'fingerprint',
+                            postgresql_using='gist',
+                            postgresql_ops={'fingerprint': 'gist__intbig_ops(siglen=256)'}),  # 256 bytes = 2048 bits
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     molecule_id: Mapped[int] = mapped_column(ForeignKey("molecule.id"))

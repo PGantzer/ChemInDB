@@ -24,7 +24,7 @@ from hashlib import sha512
 organic_set = {'B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'}
 
 
-def get_canonic_signature(mol: MoleculeContainer | str):
+def get_canonic_signature(mol: MoleculeContainer | str) -> str:
     if isinstance(mol, str):
         mol = smiles(mol)
     return sha512(str(mol).encode()).hexdigest()
