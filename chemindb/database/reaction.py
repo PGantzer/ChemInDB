@@ -19,7 +19,7 @@
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 from functools import cached_property
-from typing import Union, List, Dict, Tuple, Optional
+from typing import Union, List, Dict, Tuple, Optional, TYPE_CHECKING
 
 from chython.containers import ReactionContainer
 from chython import smiles
@@ -32,6 +32,9 @@ from sqlalchemy.sql import select, union_all, func, intersect
 from .config import Base, return_stmt_result_or_err, Config
 from . import substance, molecule
 from ..utils import validate_molecule
+
+if TYPE_CHECKING:
+    from .substance import Substance
 
 
 class Reaction(Base):
@@ -95,10 +98,9 @@ class Reaction(Base):
 
 
     def similars(self: Union[ReactionContainer, "Reaction"], ordered: bool = False,
-                 fix_roles: bool = True, request_only = False, session: Session = None):
+                 fix_roles: bool = True, request_only = False, session: Optional[Session] = None):
         if isinstance(self, ReactionContainer):
             reaction = self
-            self = Reaction
         elif isinstance(self, Reaction):
             reaction = self.structure
             session = object_session(self) if session is None else session
@@ -138,14 +140,13 @@ class Reaction(Base):
             request = request.order_by(grouped_subq.c.t.desc())
 
         return return_stmt_result_or_err(request, request_only, session,
-                                         postprocess=self.__postprocess_substructures)
+                                         postprocess=Reaction.__postprocess_substructures)
 
 
     def substructures(self: Union[ReactionContainer, "Reaction"], ordered: bool = False,
-                      fix_roles: bool = True, request_only = False, session: Session = None):
+                      fix_roles: bool = True, request_only = False, session: Optional[Session] = None):
         if isinstance(self, ReactionContainer):
             reaction = self
-            self = Reaction
         elif isinstance(self, Reaction):
             reaction = self.structure
             session = object_session(self) if session is None else session
@@ -187,7 +188,7 @@ class Reaction(Base):
             request = request.order_by(grouped_subq.c.t.desc())
 
         return return_stmt_result_or_err(request, request_only, session,
-                                         postprocess=self.__postprocess_substructures)
+                                         postprocess=Reaction.__postprocess_substructures)
 
 
     @staticmethod
@@ -202,10 +203,10 @@ class ReactionSubstance(Base):
     __tablename__ = "reaction_substance"
     id: Mapped[int] = mapped_column(primary_key=True)
     is_product: Mapped[bool]
-    reaction_id: Mapped[int] = mapped_column(ForeignKey("reaction.id"))
+    reaction_id: Mapped[int] = mapped_column(ForeignKey("reaction.id"), index=True)
     reaction: Mapped['Reaction'] = relationship(back_populates='substances')
-    substance_id: Mapped[int] = mapped_column(ForeignKey("substance.id"))
-    substance: Mapped['substance.Substance'] = relationship(back_populates='reactions', cascade="save-update")
+    substance_id: Mapped[int] = mapped_column(ForeignKey("substance.id"), index=True)
+    substance: Mapped['Substance'] = relationship(back_populates='reactions', cascade="save-update")
     _mapping: Mapped[list[list[int]] | None] = mapped_column(ARRAY(Integer))
 
     def __init__(self, subst: 'substance.Substance', is_product: bool, reaction: Reaction, *,

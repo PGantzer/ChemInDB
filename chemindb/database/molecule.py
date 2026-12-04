@@ -78,7 +78,7 @@ class Molecule(Base):
 
 
     @classmethod
-    def __reactions_from_molecules(cls, request_core, ordered:bool = True, is_product:bool = None, request_only:bool = False):
+    def __reactions_from_molecules(cls, request_core, ordered: bool = True, is_product: Optional[bool] = None, request_only: bool = False):
         from .substance import SubstanceStructure
 
         molecules_cte = request_core.cte()
@@ -111,13 +111,20 @@ class Molecule(Base):
         ms = MoleculeStructure.get(session, signature=get_canonic_signature(mol), eager_load_mol=True)
         return ms.molecule if ms else None
 
-    def reactions(self, is_product: Optional[bool] = None, request_only=False):
-        return self.get_reactions_with(self.canonic_structure.structure, is_product=is_product,
-                                       request_only=request_only, session=object_session(self))
+    def reactions(self, is_product: Optional[bool] = None, request_only: bool = False):
+        from .substance import SubstanceStructure
+        stmt = (select(reaction.Reaction)
+                .join(reaction.ReactionSubstance, reaction.ReactionSubstance.reaction_id == reaction.Reaction.id)
+                .join(SubstanceStructure, SubstanceStructure.substance_id == reaction.ReactionSubstance.substance_id)
+                .where(SubstanceStructure.component_type == 'molecule', SubstanceStructure.component_id == self.id)
+                .distinct())
+        stmt = self.__role_filter(stmt, is_product)
+
+        return return_stmt_result_or_err(stmt, request_only, object_session(self), scalars=True)
 
     @classmethod
     def get_reactions_with(cls, m_structure: MoleculeContainer, is_product: Optional[bool] = None,
-                           request_only=False, session: Session = None):
+                           request_only: bool=False, session: Optional[Session] = None):
         from .substance import SubstanceStructure, Substance
         from .reaction import ReactionSubstance, Reaction
 
@@ -151,7 +158,7 @@ class Molecule(Base):
         fp = sorted({int(x) for x in fingerprint})
         candidates = (select(func.distinct(func.unnest(MoleculeSimilarityIndex.records)).label("m"))
                       .where(cls.__similarity_filtering(fp, config)).subquery())
-        shared = func.icount(MoleculeStructure.fingerprint.op('&')(bindparam('fp', fp, type_=PG_ARRAY(Integer))))
+        shared = func.icount(MoleculeStructure.fingerprint.op('&')(bindparam('fp', fp, type_=PG_ARRAY(Integer), unique=True)))
         t = (cast(shared, Float) / (len(fp) + MoleculeStructure.fingerprint_len - shared)).label("t")
         request = (select(Molecule, MoleculeStructure, t).join(Molecule.structures)
                    .where(MoleculeStructure.id.in_(select(candidates.c.m))))
@@ -220,7 +227,8 @@ class Molecule(Base):
         if prefilter:
             where_clauses.append(MoleculeStructure.fingerprint_len.between(len_fp, int(len_fp // 0.1) + 5))
         where_clauses.append(
-            MoleculeStructure.fingerprint.op("@>")(bindparam('fp_sub', sorted({int(x) for x in fingerprint}), type_=PG_ARRAY(Integer))))
+            MoleculeStructure.fingerprint.op("@>")(bindparam('fp_sub', sorted({int(x) for x in fingerprint}),
+                                                             type_=PG_ARRAY(Integer), unique=True)))
         if tanimoto_limit:
             tanimoto_limit = check_tanimoto_limit(tanimoto_limit)
             where_clauses.append(t_expr >= tanimoto_limit)
@@ -292,8 +300,8 @@ class Molecule(Base):
                                          postprocess=partial(Molecule._verified_substructures, query))
 
 
-    def substructures_in_reactions(self, ordered=True, tanimoto_limit:float = None,
-                                   is_product: Optional[bool] = None, request_only=False, config: Optional[Config] = None):
+    def substructures_in_reactions(self, ordered: bool = True, tanimoto_limit: Optional[float | int] = None,
+                                   is_product: Optional[bool] = None, request_only: bool = False, config: Optional[Config] = None):
         session = object_session(self)
         if session is None:
             raise RuntimeError("Object is not bound to a session and no session provided.")
@@ -315,9 +323,15 @@ class Molecule(Base):
             config = Config()
             config.preload(session)
 
+        verified = {}
+        for m, _, t in cls.substructures(structure, ordered=ordered, tanimoto_limit=tanimoto_limit, session=session, config=config):
+            verified[m.id] = max(float(t), verified.get(m.id, 0.))
+
         request_pack = cls.__reactions_from_molecules(
-            request_core=cls.substructures(structure, ordered=ordered, request_only=True,
-                                           tanimoto_limit=tanimoto_limit, session=session, config=config),
+            request_core=select(func.unnest(bindparam('verified_ids', list(verified), type_=PG_ARRAY(Integer), unique=True))
+                                .label('molecule_id'),
+                                func.unnest(bindparam('verified_t', list(verified.values()), type_=PG_ARRAY(Float), unique=True))
+                                .label('t')),
             is_product=is_product, request_only=request_only, ordered=ordered)
 
         return return_stmt_result_or_err(request_pack, request_only, session)
@@ -441,20 +455,26 @@ class NonOrganic(Base):
 
 
     @staticmethod
-    def __role_filter(stmt, is_product: bool = None):  # True for products, False - reactants as in DB
+    def __role_filter(stmt, is_product: Optional[bool] = None):  # True for products, False - reactants as in DB
         if is_product is not None:
             if not isinstance(is_product, bool):
                 raise ValueError("is_product should be boolean (True for product, False for reactant) or None")
             stmt = stmt.where(reaction.ReactionSubstance.is_product == is_product)
         return stmt
 
-    def reactions(self, is_product: Optional[bool] = None, request_only=False):
-        return self.get_reactions_with(self.structure, is_product=is_product,
-                                       request_only=request_only, session=object_session(self))
+    def reactions(self, is_product: Optional[bool] = None, request_only: bool = False):
+        from .substance import SubstanceStructure
+        stmt = (select(reaction.Reaction)
+                .join(reaction.ReactionSubstance, reaction.ReactionSubstance.reaction_id == reaction.Reaction.id)
+                .join(SubstanceStructure, SubstanceStructure.substance_id == reaction.ReactionSubstance.substance_id)
+                .where(SubstanceStructure.component_type == 'non_organic', SubstanceStructure.component_id == self.id)
+                .distinct())
+        stmt = self.__role_filter(stmt, is_product)
+        return return_stmt_result_or_err(stmt, request_only, object_session(self), scalars=True)
 
     @classmethod
     def get_reactions_with(cls, m_structure: MoleculeContainer, is_product: Optional[bool] = None,
-                           request_only=False, session: Session = None):
+                           request_only: bool = False, session: Optional[Session] = None):
         from .substance import SubstanceStructure, Substance
         from .reaction import ReactionSubstance, Reaction
 

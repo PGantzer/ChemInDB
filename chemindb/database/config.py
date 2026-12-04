@@ -32,7 +32,7 @@ from ..utils import check_tanimoto_limit
 ## For instance:
 # from sqlalchemy import create_engine
 # from sqlalchemy.orm import scoped_session, sessionmaker
-# Engine = create_engine("postgresql+psycopg://postgres:test@localhost:5454/postgres", echo=False)
+# Engine = create_engine("postgresql+psycopg://postgres:test@localhost:5432/postgres", echo=False)
 # session = scoped_session(sessionmaker(autoflush=False, bind=Engine))
 
 mapper_registry = registry()
@@ -90,7 +90,7 @@ class Config(Base):
             raise AttributeError(key) from e
 
 
-def return_stmt_result_or_err(stmt, request_only:bool = False, session: Session = None,
+def return_stmt_result_or_err(stmt, request_only:bool = False, session: Optional[Session] = None,
                               scalars: bool = False, postprocess = None):
     if request_only:
         return stmt
