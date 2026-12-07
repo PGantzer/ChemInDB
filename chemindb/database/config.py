@@ -103,9 +103,12 @@ def return_stmt_result_or_err(stmt, request_only:bool = False, session: Optional
         raise RuntimeError("Object is not bound to a session and no session provided.")
 
 
-def set_config(session: Session, *, force: bool = False, **values) -> None:
+def set_config(session: Session, **values) -> None:
     from .molecule import MoleculeStructure
+    from .indexes import recompute_fingerprints, molecule_similarity_idx_create
     params_names = {"fingerprint", "lsh_num_permute", "lsh_threshold"}
+    recompute = False
+
     if unknown := set(values) - params_names:
         raise KeyError(f"Unknown setting(s): {', '.join(sorted(unknown))}")
     if 'lsh_threshold' in values:
@@ -114,19 +117,31 @@ def set_config(session: Session, *, force: bool = False, **values) -> None:
         n = values['lsh_num_permute']
         if isinstance(n, bool) or not isinstance(n, int) or n < 2:
             raise ValueError(f"lsh_num_permute must be an integer >= 2, got {n!r}")
+
     if 'fingerprint' in values:
-        if not force and session.scalar(select(MoleculeStructure.id).limit(1)):
-            raise RuntimeError("Molecules are already stored with the current fingerprint settings. "
-                               "Changing them makes old and new fingerprints incomparable; pass force=True "
-                               "only if you will recompute all fingerprints.")
         try:
             MoleculeContainer.linear_bit_set(smiles('CCO'), **values['fingerprint'])
         except Exception as e:
             raise ValueError(f"invalid fingerprint settings: {e}")
+        if values['fingerprint'] == session.scalar(select(Config.value).where(Config.key == 'fingerprint')):
+            del values['fingerprint']  # unchanged: nothing to save or recompute
+        elif session.scalar(select(MoleculeStructure.id).limit(1)):
+            recompute = True
     for key, value in values.items():
         session.merge(Config(key=key, value=value))
+    session.flush()
+
+    if recompute:
+        print(f"Settings saved, now recomputing fingerprints.")
+        n = recompute_fingerprints(session, commit=False)
+        print(f"... {n} fingerprints recomputed.")
+
+    if values:
+        print("Now rebuilding the similarity index.")
+        molecule_similarity_idx_create(session, commit=False)
+
     session.commit()
-    print("Settings saved. Rebuild the similarity index with update_similarity_index(session).")
+    print("Settings saved and similarity index rebuilt.")
 
 
 __all__ = ['Config', 'Base', 'return_stmt_result_or_err', 'set_config']

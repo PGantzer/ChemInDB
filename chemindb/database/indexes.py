@@ -22,6 +22,7 @@ import warnings
 from datasketch import MinHash
 from datasketch.lsh import _optimal_param
 from tqdm import tqdm
+from chython import MoleculeContainer
 
 from .config import Config, Base
 from ..utils import MinHashLSH
@@ -29,7 +30,7 @@ from ..utils import MinHashLSH
 from sqlalchemy.types import BigInteger, ARRAY, Integer
 from sqlalchemy.orm import mapped_column, Mapped, Session
 from sqlalchemy.sql.schema import PrimaryKeyConstraint, ForeignKey
-from sqlalchemy import select, delete, func
+from sqlalchemy import select, delete, func, update
 from sqlalchemy.dialects.postgresql import insert
 
 LSH_LOCK = 734_501
@@ -80,7 +81,7 @@ def check_similarity_index(config: Config, session: Session) -> None:
                       "by similarity search: run update_similarity_index(session).")
 
 
-def molecule_similarity_idx_create(session: Session) -> None:
+def molecule_similarity_idx_create(session: Session, commit: bool = True) -> None:
     if not isinstance(session, Session):
         raise TypeError("session must be an instance of SQLAlchemy.Session")
 
@@ -112,10 +113,11 @@ def molecule_similarity_idx_create(session: Session) -> None:
                         .where(SimilarityIndexPending.structure_id.in_(ids[start:start + 10_000])))
     session.merge(Config(key='hashranges', value=hashranges))
     session.merge(Config(key='lsh_index_settings', value=settings))
-    session.commit()
+    if commit:
+        session.commit()
 
 
-def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fraction: float = 0.9) -> None:
+def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fraction: float = 0.5) -> None:
     """Updates the similarity index after adding molecules.
     Full rebuild when there is no index yet, when the LSH settings changed, or when more than
     rebuild_fraction of the structures are not indexed; otherwise only the new structures are
@@ -164,5 +166,35 @@ def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fr
     session.commit()
     return
 
+
+def recompute_fingerprints(session: Session, batch_size: int = 1000, commit: bool = True) -> int:
+    from .molecule import MoleculeStructure
+    if not isinstance(session, Session):
+        raise TypeError("session must be an instance of SQLAlchemy.Session")
+    session.flush()
+    session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))     # locking possible side index update
+    fp_config = Config().get('fingerprint', session)
+
+    last, n = 0, 0
+    while rows := session.execute(select(MoleculeStructure.id, MoleculeStructure._structure)
+                                          .where(MoleculeStructure.id > last)
+                                          .order_by(MoleculeStructure.id)
+                                          .limit(batch_size)).all():
+        values = []
+        for idx, packed in tqdm(rows, desc="Recomputing fingerprints", leave=False):
+            fp = MoleculeContainer.unpack(packed).linear_bit_set(**fp_config)
+            values.append({'id': idx,
+                           'fingerprint': fp,
+                           'fingerprint_len': len(fp)})
+        session.execute(update(MoleculeStructure), values)
+        last, n = rows[-1][0], n + len(rows)
+    session.execute(delete(MoleculeSimilarityIndex))
+    session.execute(delete(Config).where(Config.key.in_(['lsh_index_settings', 'hashranges'])))
+    session.expire_all()                                               # loaded structures and cached Config values
+
+    if commit:
+        session.commit()
+    return n
+
 __all__ = ['MoleculeSimilarityIndex', 'SimilarityIndexPending',
-           'molecule_similarity_idx_create', 'update_similarity_index', 'lsh_band_keys', 'check_similarity_index']
+           'molecule_similarity_idx_create', 'update_similarity_index', 'lsh_band_keys', 'check_similarity_index', 'recompute_fingerprints']
