@@ -27,7 +27,7 @@ from collections.abc import Iterable as abcIterable
 from functools import cached_property, reduce
 from operator import or_
 from typing import Tuple, Iterable, Dict, Optional
-from chython import MoleculeContainer
+from chython import MoleculeContainer, smiles
 
 from sqlalchemy.types import ARRAY, Integer, Enum
 from sqlalchemy.orm import mapped_column, Mapped, relationship, Session
@@ -49,22 +49,37 @@ class Substance(Base):
     reactions: Mapped[list['ReactionSubstance']] = relationship(back_populates='substance', cascade='save-update')
     components: Mapped[list['SubstanceStructure']] = relationship(back_populates='substance', cascade='save-update', order_by='SubstanceStructure.id')
 
-    def __init__(self, substance: Iterable[Tuple[MoleculeContainer, Optional[float | int]]], session: Session,
-                 name=None, *, config: Optional[Config] = None):
+    def __init__(self, substance: str | MoleculeContainer | Iterable[str | MoleculeContainer | Tuple[str | MoleculeContainer, Optional[float | int]]],
+                 session: Session, name: Optional[str] = None, *, config: Optional[Config] = None):
         """
-        :param substance:
+        :param substance: SMILES or chython.MoleculeContainer ('CCO.O' gives two components), or an iterable of
+        molecules or of (molecule, molar fraction or None) tuples; a molecule is a SMILES or chython.MoleculeContainer
         """
         if not isinstance(session, Session):
             raise TypeError('Expected SQLAlchemy session object, not {}'.format(type(session)))
+        if isinstance(substance, (str, MoleculeContainer)):
+            substance = [substance]
         if not isinstance(substance, abcIterable):
-            raise TypeError("Iterable type consisted of tuples should be provided for substance")
+            raise TypeError("SMILES, chython.MoleculeContainer, an iterable of chython.MoleculeContainer"
+                            " or (chython.MoleculeContainer, molar fraction) tuples should be provided")
+        pairs = []
+        for item in substance:
+            mol, frac = (item, None) if isinstance(item, (str, MoleculeContainer)) else item
+            if isinstance(mol, str):
+                mol = smiles(mol)
+            if frac is None and isinstance(mol, MoleculeContainer) and mol.connected_components_count > 1:
+                pairs.extend((x, None) for x in mol.split())  # ensures one component per Molecule
+            else:
+                pairs.append((mol, frac))
+        if not pairs:
+            raise ValueError('A substance needs at least one component')
         if config is None:
             config = Config()
 
         args_init = {'name': name} if name else {}
         components = []
 
-        for mol, frac in list(substance):
+        for mol, frac in pairs:
             subst = SubstanceStructure(mol, self, session, molar_fraction=frac, config=config)
             session.add(subst)
             components.append(subst)

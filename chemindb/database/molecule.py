@@ -124,7 +124,7 @@ class Molecule(Base):
 
     @classmethod
     def get_reactions_with(cls, m_structure: MoleculeContainer, is_product: Optional[bool] = None,
-                           request_only: bool=False, session: Optional[Session] = None):
+                           request_only: bool = False, session: Optional[Session] = None):
         from .substance import SubstanceStructure, Substance
         from .reaction import ReactionSubstance, Reaction
 
@@ -202,7 +202,7 @@ class Molecule(Base):
 
     @classmethod
     def get_similars_in_reactions(cls, structure: MoleculeContainer, session: Optional[Session], tanimoto_limit: Optional[float | int] = None,
-                                  ordered:bool = True, is_product: Optional[bool] = None, request_only:bool = False, config: Optional[Config] = None):
+                                  ordered: bool = True, is_product: Optional[bool] = None, request_only: bool = False, config: Optional[Config] = None):
         if not isinstance(structure, MoleculeContainer):
             raise TypeError("Only chython.MoleculeContainer can be used")
         if session is None or not isinstance(session, Session):
@@ -252,11 +252,10 @@ class Molecule(Base):
                 yield m, ms, t
 
 
-    def substructures(self: Union[MoleculeContainer, "Molecule"], ordered=True, tanimoto_limit: Optional[float | int] = None,
+    def substructures(self: Union[MoleculeContainer, "Molecule"], ordered: bool = True, tanimoto_limit: Optional[float | int] = None,
                       session: Optional[Session] = None, config: Optional[Config] = None):
         """
-        :param ordered: Return substructures ordered by similarity (also similarity limit will be used)
-        :param request_only: Option is for internal usage or debugging to see actual sql request
+        :param ordered: Return substructures ordered by similarity
         :param tanimoto_limit: takes tanimoto limit from config table of DB, can be overridden, to go for
         lower similarities, that we do not recommend. This could lead to erroneous interpretation that request
         will give ALL other molecules from DB, but in fact it will give only rest of the molecules from the buckets
@@ -301,8 +300,8 @@ class Molecule(Base):
                                                    is_product, False, session, config=config)
 
     @classmethod
-    def get_substructures_in_reactions(cls, structure: MoleculeContainer, ordered:bool=True, tanimoto_limit: Optional[float | int] = None,
-                                       is_product: Optional[bool] = None, request_only:bool=False, session: Optional[Session] = None,
+    def get_substructures_in_reactions(cls, structure: MoleculeContainer, ordered: bool = True, tanimoto_limit: Optional[float | int] = None,
+                                       is_product: Optional[bool] = None, request_only: bool = False, session: Optional[Session] = None,
                                        config: Optional[Config] = None):
         if not isinstance(structure, MoleculeContainer):
             raise TypeError("Only chython.MoleculeContainer can be used")
