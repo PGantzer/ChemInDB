@@ -76,8 +76,7 @@ class Reaction(Base):
         return ReactionContainer(reactants=reactants, products=products)
 
     @classmethod
-    def get(cls, reaction: ReactionContainer|str, fix_roles: bool = True, request_only: bool = False,
-            session: Optional[Session] = None):
+    def get(cls, reaction: ReactionContainer|str, fix_roles: bool = True, session: Optional[Session] = None):
         if isinstance(reaction, str):
             reaction = smiles(reaction)
         if not isinstance(reaction, ReactionContainer):
@@ -94,11 +93,11 @@ class Reaction(Base):
         if not reactants:
             raise ValueError('The searched reaction does not contain molecules')
         return return_stmt_result_or_err(select(Reaction).from_statement(intersect(*reactants)),
-                                         request_only, session, True)
+                                         False, session, True)
 
 
     def similars(self: Union[ReactionContainer, "Reaction"], ordered: bool = False,
-                 fix_roles: bool = True, request_only = False, session: Optional[Session] = None):
+                 fix_roles: bool = True, session: Optional[Session] = None):
         if isinstance(self, ReactionContainer):
             reaction = self
         elif isinstance(self, Reaction):
@@ -139,7 +138,7 @@ class Reaction(Base):
         if ordered:
             request = request.order_by(grouped_subq.c.t.desc())
 
-        return return_stmt_result_or_err(request, request_only, session,
+        return return_stmt_result_or_err(request, False, session,
                                          postprocess=Reaction.__postprocess_substructures)
 
 
