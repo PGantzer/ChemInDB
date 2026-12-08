@@ -60,11 +60,17 @@ class Substance(Base):
         if isinstance(substance, (str, MoleculeContainer)):
             substance = [substance]
         if not isinstance(substance, abcIterable):
-            raise TypeError("SMILES, chython.MoleculeContainer, an iterable of chython.MoleculeContainer"
-                            " or (chython.MoleculeContainer, molar fraction) tuples should be provided")
+            raise TypeError("a molecule (SMILES or chython.MoleculeContainer), an iterable of molecules"
+                            f" or of (molecule, molar fraction) tuples should be provided, got {type(substance).__name__}")
         pairs = []
         for item in substance:
-            mol, frac = (item, None) if isinstance(item, (str, MoleculeContainer)) else item
+            if isinstance(item, (str, MoleculeContainer)):
+                mol, frac = item, None
+            elif isinstance(item, (tuple, list)) and len(item) == 2:
+                mol, frac = item
+            else:
+                raise TypeError("each component should be a molecule (SMILES or chython.MoleculeContainer)"
+                                f" or a (molecule, molar fraction) tuple, got {item!r}")
             if isinstance(mol, str):
                 mol = smiles(mol)
             if frac is None and isinstance(mol, MoleculeContainer) and mol.connected_components_count > 1:
@@ -117,7 +123,8 @@ class SubstanceStructure(Base):
     def __init__(self, structure: MoleculeContainer, substance: Substance, session: Session, /, *,
                  molar_fraction: Optional[float | int] = None, config: Optional[Config] = None):
         if not isinstance(structure, MoleculeContainer):
-            raise TypeError('First element of tuple should be chython.MoleculeContainer')
+            raise TypeError('First element of tuple should be chython.MoleculeContainer',
+                            f' got {type(structure).__name__}: {structure}')
         if molar_fraction is not None:
             if isinstance(molar_fraction, bool) or not isinstance(molar_fraction, (int, float)):
                 raise TypeError(f'molar_fraction should be a number/float in ]0;1], got {molar_fraction!r}')

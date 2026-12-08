@@ -132,7 +132,6 @@ class Molecule(Base):
         stmt = (select(Reaction)
                 .join(Reaction.substances).join(ReactionSubstance.substance).join(Substance.components)
                 .join(SubstanceStructure.molecule).join(Molecule.structures)
-                # .where(MoleculeStructure.is_canonic == True) #Not used since we need to find reactions with non-canonical structures too.
                 .where(MoleculeStructure.signature == signature)
                 .distinct())
         stmt = cls.__role_filter(stmt, is_product)

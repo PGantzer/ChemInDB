@@ -66,7 +66,9 @@ def _lsh_settings(config: Config, session: Session) -> dict:
 
 
 def check_similarity_index(config: Config, session: Session) -> None:
-    from .molecule import MoleculeStructure
+    if not isinstance(session, Session):
+        raise TypeError("session must be an instance of SQLAlchemy.Session")
+
     built = config.get('lsh_index_settings', session, default=None)
     if built is None:
         raise RuntimeError("No similarity index yet: run update_similarity_index(session) first.")
@@ -87,7 +89,6 @@ def molecule_similarity_idx_create(session: Session, commit: bool = True) -> Non
 
     from .molecule import MoleculeStructure
     try:
-        session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))
         session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))
         config = Config()
         config.preload(session)
@@ -124,7 +125,7 @@ def molecule_similarity_idx_create(session: Session, commit: bool = True) -> Non
         raise
 
 
-def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fraction: float = 0.5) -> None:
+def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fraction: float = 0.7) -> None:
     """Updates the similarity index after adding molecules.
     Full rebuild when there is no index yet, when the LSH settings changed, or when more than
     rebuild_fraction of the structures are not indexed; otherwise only the new structures are

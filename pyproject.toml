@@ -6,12 +6,15 @@ requires-python = '>=3.11'
 license = 'LGPL-3.0-or-later'
 authors = [{name = 'Philippe Gantzer'}]
 classifiers = [
-    'Environment :: Plugins',
     'Intended Audience :: Science/Research',
     'Operating System :: OS Independent',
     'Programming Language :: Python',
     'Programming Language :: Python :: 3 :: Only',
-    'Programming Language :: Python :: 3.10',
+    'Programming Language :: Python :: 3.11',
+    'Programming Language :: Python :: 3.12',
+    'Programming Language :: Python :: 3.13',
+    'Programming Language :: Python :: 3.14',
+    'Topic :: Database',
     'Topic :: Scientific/Engineering',
     'Topic :: Scientific/Engineering :: Chemistry',
     'Topic :: Scientific/Engineering :: Information Analysis',
@@ -32,20 +35,16 @@ Issues   = "https://github.com/PGantzer/ChemInDB/issues"
 
 
 [dependency-groups]
-notebooks = [
-    "notebook",
-    "multiprocess (>=0.70.19,<0.71.0)",
-]
+notebooks = ["notebook", "multiprocess (>=0.70.19,<0.71.0)", ]
+dev = ['pytest>=8']
 
 [tool.poetry.group.notebooks]
 optional = true
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
 [build-system]
 requires = ["poetry-core>=2"]
 build-backend = "poetry.core.masonry.api"
-
-
-[tool.poetry]
-include = [
-    { path = 'chemindb/migrations/*', format = ['sdist', 'wheel'] },
-]
