@@ -127,21 +127,26 @@ def set_config(session: Session, **values) -> None:
             del values['fingerprint']  # unchanged: nothing to save or recompute
         elif session.scalar(select(MoleculeStructure.id).limit(1)):
             recompute = True
-    for key, value in values.items():
-        session.merge(Config(key=key, value=value))
-    session.flush()
+    try:
+        for key, value in values.items():
+            session.merge(Config(key=key, value=value))
+        session.flush()
 
-    if recompute:
-        print(f"Settings saved, now recomputing fingerprints.")
-        n = recompute_fingerprints(session, commit=False)
-        print(f"... {n} fingerprints recomputed.")
+        if recompute:
+            print("Fingerprint settings changed, recomputing fingerprints...")
+            n = recompute_fingerprints(session, commit=False)
+            print(f"... {n} fingerprints recomputed.")
 
-    if values:
-        print("Now rebuilding the similarity index.")
-        molecule_similarity_idx_create(session, commit=False)
+        if values:
+            print("Rebuilding the similarity index...")
+            molecule_similarity_idx_create(session, commit=False)
+        session.commit()
 
-    session.commit()
-    print("Settings saved and similarity index rebuilt.")
+    except BaseException:
+        session.rollback()
+        raise
+
+    print("Settings saved and similarity index rebuilt." if values else "Settings unchanged, nothing to do.")
 
 
 __all__ = ['Config', 'Base', 'return_stmt_result_or_err', 'set_config']

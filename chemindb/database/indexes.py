@@ -86,35 +86,42 @@ def molecule_similarity_idx_create(session: Session, commit: bool = True) -> Non
         raise TypeError("session must be an instance of SQLAlchemy.Session")
 
     from .molecule import MoleculeStructure
-    session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))
-    config = Config()
-    config.preload(session)
-    settings = _lsh_settings(config, session)
-    num_permute, threshold = settings['lsh_num_permute'], settings['lsh_threshold']
-    lsh = MinHashLSH(threshold=threshold, num_perm=num_permute, hashfunc=hash)
-    b, r = _optimal_param(threshold, num_permute, 0.5, 0.5)
-    hashranges = [[i * r, (i + 1) * r] for i in range(b)]
+    try:
+        session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))
+        session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))
+        config = Config()
+        config.preload(session)
+        settings = _lsh_settings(config, session)
+        num_permute, threshold = settings['lsh_num_permute'], settings['lsh_threshold']
+        lsh = MinHashLSH(threshold=threshold, num_perm=num_permute, hashfunc=hash)
+        b, r = _optimal_param(threshold, num_permute, 0.5, 0.5)
+        hashranges = [[i * r, (i + 1) * r] for i in range(b)]
 
-    ids = []
-    stmt = select(MoleculeStructure.id, MoleculeStructure.fingerprint).execution_options(yield_per=1000)
-    for idx, fingerprint in tqdm(session.execute(stmt), desc="Creating LSH index..."):
-        h = MinHash(num_perm=num_permute, hashfunc=hash)
-        h.update_batch(fingerprint)
-        lsh.insert(idx, h, check_duplication=False)
-        ids.append(idx)
+        ids = []
+        stmt = select(MoleculeStructure.id, MoleculeStructure.fingerprint).execution_options(yield_per=1000)
+        for idx, fingerprint in tqdm(session.execute(stmt), desc="Creating LSH index..."):
+            h = MinHash(num_perm=num_permute, hashfunc=hash)
+            h.update_batch(fingerprint)
+            lsh.insert(idx, h, check_duplication=False)
+            ids.append(idx)
 
-    session.execute(delete(MoleculeSimilarityIndex))
-    for n, ht in tqdm(enumerate(lsh.hashtables, 1), total=b, desc="Uploading LSH tables into DB"):
-        rows = [dict(band=n, key=key, records=list(value)) for key, value in ht._dict.items()]
-        if rows:
-            session.execute(insert(MoleculeSimilarityIndex), rows)
-    for start in range(0, len(ids), 10_000): #to avoid passing too many arguments to the DB at once
-        session.execute(delete(SimilarityIndexPending)
-                        .where(SimilarityIndexPending.structure_id.in_(ids[start:start + 10_000])))
-    session.merge(Config(key='hashranges', value=hashranges))
-    session.merge(Config(key='lsh_index_settings', value=settings))
-    if commit:
-        session.commit()
+        session.execute(delete(MoleculeSimilarityIndex))
+        for n, ht in tqdm(enumerate(lsh.hashtables, 1), total=b, desc="Uploading LSH tables into DB"):
+            rows = [dict(band=n, key=key, records=list(value)) for key, value in ht._dict.items()]
+            if rows:
+                session.execute(insert(MoleculeSimilarityIndex), rows)
+        for start in range(0, len(ids), 10_000): #to avoid passing too many arguments to the DB at once
+            session.execute(delete(SimilarityIndexPending)
+                            .where(SimilarityIndexPending.structure_id.in_(ids[start:start + 10_000])))
+        session.merge(Config(key='hashranges', value=hashranges))
+        session.merge(Config(key='lsh_index_settings', value=settings))
+        if commit:
+            session.commit()
+
+    except BaseException:
+        if commit:
+            session.rollback()
+        raise
 
 
 def update_similarity_index(session: Session, batch_size: int = 1000, rebuild_fraction: float = 0.5) -> None:
@@ -171,29 +178,31 @@ def recompute_fingerprints(session: Session, batch_size: int = 1000, commit: boo
     from .molecule import MoleculeStructure
     if not isinstance(session, Session):
         raise TypeError("session must be an instance of SQLAlchemy.Session")
-    session.flush()
-    session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))     # locking possible side index update
-    fp_config = Config().get('fingerprint', session)
+    try:
+        session.flush()
+        session.execute(select(func.pg_advisory_xact_lock(LSH_LOCK)))     # locking possible side index update
+        session.execute(delete(MoleculeSimilarityIndex))
+        session.execute(delete(Config).where(Config.key.in_(['lsh_index_settings', 'hashranges'])))
+        fp_config = Config().get('fingerprint', session)
 
-    last, n = 0, 0
-    while rows := session.execute(select(MoleculeStructure.id, MoleculeStructure._structure)
-                                          .where(MoleculeStructure.id > last)
-                                          .order_by(MoleculeStructure.id)
-                                          .limit(batch_size)).all():
-        values = []
-        for idx, packed in tqdm(rows, desc="Recomputing fingerprints", leave=False):
-            fp = MoleculeContainer.unpack(packed).linear_bit_set(**fp_config)
-            values.append({'id': idx,
-                           'fingerprint': fp,
-                           'fingerprint_len': len(fp)})
-        session.execute(update(MoleculeStructure), values)
-        last, n = rows[-1][0], n + len(rows)
-    session.execute(delete(MoleculeSimilarityIndex))
-    session.execute(delete(Config).where(Config.key.in_(['lsh_index_settings', 'hashranges'])))
-    session.expire_all()                                               # loaded structures and cached Config values
-
-    if commit:
-        session.commit()
+        last, n = 0, 0
+        while rows := session.execute(select(MoleculeStructure.id, MoleculeStructure._structure)
+                                              .where(MoleculeStructure.id > last)
+                                              .order_by(MoleculeStructure.id)
+                                              .limit(batch_size)).all():
+            values = []
+            for idx, packed in tqdm(rows, desc="Recomputing fingerprints", leave=False):
+                fp = MoleculeContainer.unpack(packed).linear_bit_set(**fp_config)
+                values.append({'id': idx, 'fingerprint': fp, 'fingerprint_len': len(fp)})
+            session.execute(update(MoleculeStructure), values)
+            last, n = rows[-1][0], n + len(rows)
+        session.expire_all()
+        if commit:
+            session.commit()
+    except BaseException:
+        if commit:
+            session.rollback()
+        raise
     return n
 
 __all__ = ['MoleculeSimilarityIndex', 'SimilarityIndexPending',
