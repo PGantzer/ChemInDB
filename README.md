@@ -3,9 +3,6 @@ Chemical database for reactions and molecules based on [CGRdb](https://github.co
 Compared to CGRdb, the databases migrations required after modifying the library code can be performed, allowing to use ChemInDB in situations where the code evolves.
 It is also using the more recent and maintained [chython](https://github.com/chython/chython) library to process chemical structures. However, CGR structures are not anymore handled.
 
-> [!CAUTION]
-> Be aware that despite this package was tested, it is still young, and new issues might be discovered.
-
 
 ## Installation
 Installation is composed of two parts: installation of the library and installation of the database.
