@@ -4,8 +4,12 @@ from importlib.resources import files
 
 
 def run_alembic_upgrade(config_path: str | None = None):
-    """
-    Runs 'alembic upgrade head' programmatically, reading from pyproject.toml.
+    """Creates or updates the database schema: runs ``alembic upgrade head`` with the migrations shipped
+    in the package.
+
+    The database is given by the DB_* variables (environment or ``.env`` file), see ``example.env``.
+
+    :param config_path: alembic.ini to use instead of the packaged one.
     """
     if config_path is None:
         config_path = str(files('chemindb') / 'migrations' / 'alembic.ini')

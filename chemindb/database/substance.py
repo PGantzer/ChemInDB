@@ -19,6 +19,8 @@
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 
+"""Substances: one or several components (molecules or non-organic species) with optional molar fractions."""
+
 from .config import Base, Config
 from . import molecule
 from ..utils import validate_molecule, get_canonic_signature
@@ -41,6 +43,9 @@ if TYPE_CHECKING:
 
 
 class Substance(Base):
+    """A substance: a pure compound, a mixture or a salt, made of components (:class:`SubstanceStructure`),
+    each one a stored Molecule or NonOrganic.
+    """
     __tablename__ = 'substance'
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -51,9 +56,22 @@ class Substance(Base):
 
     def __init__(self, substance: str | MoleculeContainer | Iterable[str | MoleculeContainer | Tuple[str | MoleculeContainer, Optional[float | int]]],
                  session: Session, name: Optional[str] = None, *, config: Optional[Config] = None):
-        """
-        :param substance: SMILES or chython.MoleculeContainer ('CCO.O' gives two components), or an iterable of
-        molecules or of (molecule, molar fraction or None) tuples; a molecule is a SMILES or chython.MoleculeContainer
+        """New substance. Known molecules and species are reused, new ones are created.
+        Add it to the session and commit to store it.
+
+        Accepted forms:
+
+        - ``'CCO'`` or a chython.MoleculeContainer: one component;
+        - ``'CCO.O'``: one component per molecule of the SMILES (``'CCO.CCO'`` gives the same molecule twice);
+        - ``['CCO', 'O']``: a list of molecules (SMILES or containers);
+        - ``[('CCO', 0.6), ('O', 0.4)]``: (molecule, molar fraction or None) pairs.
+
+        :param substance: one of the forms above.
+        :param session: session.
+        :param name: optional name.
+        :param config: Config to read the fingerprint settings from (a new one by default).
+        :raises TypeError: for another input type, a malformed component or a non-numeric molar fraction.
+        :raises ValueError: for an empty substance or a molar fraction outside ]0, 1].
         """
         if not isinstance(session, Session):
             raise TypeError('Expected SQLAlchemy session object, not {}'.format(type(session)))
@@ -96,10 +114,15 @@ class Substance(Base):
 
     @cached_property
     def structure(self) -> MoleculeContainer:
+        """All components in one chython.MoleculeContainer."""
         return reduce(or_, (x.structure for x in self.components))
 
 
 class SubstanceStructure(Base):
+    """One component of a Substance: a reference to a Molecule or a NonOrganic (``component_type`` and
+    ``component_id``), its molar fraction, and the atom mapping between the stored structure and the
+    structure given when the substance was created.
+    """
     __tablename__ = 'substance_structure'
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -122,6 +145,16 @@ class SubstanceStructure(Base):
 
     def __init__(self, structure: MoleculeContainer, substance: Substance, session: Session, /, *,
                  molar_fraction: Optional[float | int] = None, config: Optional[Config] = None):
+        """Finds the stored Molecule or NonOrganic with the same signature, or creates it.
+
+        :param structure: chython.MoleculeContainer of a single component.
+        :param substance: the Substance.
+        :param session: session.
+        :param molar_fraction: number in ]0, 1], or None.
+        :param config: Config to read the fingerprint settings from (a new one by default).
+        :raises TypeError: if structure is not a chython.MoleculeContainer or molar_fraction is not a number.
+        :raises ValueError: if molar_fraction is outside ]0, 1].
+        """
         if not isinstance(structure, MoleculeContainer):
             raise TypeError('First element of tuple should be chython.MoleculeContainer',
                             f' got {type(structure).__name__}: {structure}')
@@ -164,6 +197,7 @@ class SubstanceStructure(Base):
 
     @cached_property
     def structure(self):
+        """The component structure, with the atom numbers given when the substance was created."""
         if not self.molecule and not self.non_organic:
             return
         st = self.molecule.canonic_structure.structure if self.molecule else self.non_organic.structure
@@ -174,6 +208,7 @@ class SubstanceStructure(Base):
 
     @cached_property
     def mapping(self):
+        """Atom mapping as a dict (empty when the numbers are the same)."""
         return dict(self._mapping) if self._mapping else {}
 
 

@@ -18,6 +18,8 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
+"""Reactions and their searches."""
+
 from functools import cached_property
 from typing import Union, List, Dict, Tuple, Optional, TYPE_CHECKING
 
@@ -38,12 +40,24 @@ if TYPE_CHECKING:
 
 
 class Reaction(Base):
+    """A reaction: reactant and product substances (:class:`ReactionSubstance`), one per molecule of the
+    reaction. Molecules and non-organic species are shared with the rest of the database.
+    """
     __tablename__ = "reaction"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     substances: Mapped[list['ReactionSubstance']] = relationship(back_populates='reaction', cascade='save-update', order_by='ReactionSubstance.id')
 
     def __init__(self, reaction: ReactionContainer, session: Session, *, config: Optional[Config] = None):
+        """New reaction. Each reactant and product becomes a one-component Substance; known molecules are reused.
+        Add it to the session and commit to store it.
+
+        :param reaction: chython.ReactionContainer or reaction SMILES.
+        :param session: session.
+        :param config: Config to read the fingerprint settings from (a new one by default).
+        :raises TypeError: if session is not a SQLAlchemy Session.
+        :raises ValueError: if the reaction has no molecule, or a molecule with several components.
+        """
         if not session or not isinstance(session, Session):
             raise TypeError("session not provided, or not of type SQLAlchemy.Session, for Reaction initialization")
         rs = []
@@ -66,6 +80,7 @@ class Reaction(Base):
 
     @cached_property
     def structure(self) -> ReactionContainer:
+        """The reaction as a chython.ReactionContainer."""
         reactants = []
         products = []
         for i in self.substances:
@@ -77,6 +92,17 @@ class Reaction(Base):
 
     @classmethod
     def get(cls, reaction: ReactionContainer|str, fix_roles: bool = True, session: Optional[Session] = None):
+        """Exact search: reactions containing every molecule of the query (canonical or alternative structures).
+
+        Stored reactions with additional molecules are also returned.
+
+        :param reaction: chython.ReactionContainer or reaction SMILES.
+        :param fix_roles: molecules must have the same role (reactant/product) as in the query.
+        :param session: session.
+        :return: iterable of Reaction.
+        :raises TypeError: if reaction is not a reaction.
+        :raises ValueError: if the reaction contains no molecule.
+        """
         if isinstance(reaction, str):
             reaction = smiles(reaction)
         if not isinstance(reaction, ReactionContainer):
@@ -98,6 +124,19 @@ class Reaction(Base):
 
     def similars(self: Union[ReactionContainer, "Reaction"], ordered: bool = False,
                  fix_roles: bool = True, session: Optional[Session] = None):
+        """Reactions whose molecules are similar to those of the query, see :meth:`Molecule.similars
+        <chemindb.database.Molecule.similars>`. Non-organic species of the query are ignored.
+
+        Call as ``reaction.similars()`` on a stored Reaction, or ``Reaction.similars(rxn, session=session)``.
+
+        :param ordered: sort by score, highest first.
+        :param fix_roles: compare reactants with reactants and products with products only.
+        :param session: session (not needed for a stored Reaction).
+        :return: iterator of (Reaction, list of matched Molecules, score), where score is the sum of the
+            similarities of the matches; reactions matching more query molecules score higher.
+        :raises TypeError: if the query is not a Reaction or chython.ReactionContainer.
+        :raises ValueError: if the query contains no organic molecule.
+        """
         if isinstance(self, ReactionContainer):
             reaction = self
         elif isinstance(self, Reaction):
@@ -144,6 +183,17 @@ class Reaction(Base):
 
     def substructures(self: Union[ReactionContainer, "Reaction"], ordered: bool = False,
                       fix_roles: bool = True, session: Optional[Session] = None):
+        """Reactions whose molecules contain those of the query as substructures, see :meth:`Molecule.substructures
+        <chemindb.database.Molecule.substructures>` (default limit ``lsh_threshold``).
+        Non-organic species of the query are ignored.
+
+        :param ordered: sort by score, highest first.
+        :param fix_roles: compare reactants with reactants and products with products only.
+        :param session: session (not needed for a stored Reaction).
+        :return: iterator of (Reaction, list of matched Molecules, score), score being the sum of the t values.
+        :raises TypeError: if the query is not a Reaction or chython.ReactionContainer.
+        :raises ValueError: if the query contains no organic molecule.
+        """
         if isinstance(self, ReactionContainer):
             reaction = self
         elif isinstance(self, Reaction):
@@ -192,6 +242,7 @@ class Reaction(Base):
 
     @staticmethod
     def __postprocess_substructures(result, session: Session):
+        """Replaces molecule ids by Molecule objects in reaction search rows."""
         rows = list(result)
         ids = {i for _, mol_ids, _ in rows for i in mol_ids if i is not None}
         mols = {m.id: m for m in session.scalars(select(molecule.Molecule).where(molecule.Molecule.id.in_(ids)))}
@@ -199,6 +250,9 @@ class Reaction(Base):
 
 
 class ReactionSubstance(Base):
+    """A substance taking part in a reaction, as reactant or product, with an optional atom mapping
+    from the substance's atom numbers to the reaction's.
+    """
     __tablename__ = "reaction_substance"
     id: Mapped[int] = mapped_column(primary_key=True)
     is_product: Mapped[bool]
@@ -210,6 +264,12 @@ class ReactionSubstance(Base):
 
     def __init__(self, subst: 'substance.Substance', is_product: bool, reaction: Reaction, *,
                  mapping: Union[Dict[int, int], List[Tuple[int, int]], None] = None):
+        """:param subst: the Substance.
+        :param is_product: True for a product, False for a reactant.
+        :param reaction: the Reaction.
+        :param mapping: atom mapping, as a dict {substance atom: reaction atom} or a list of pairs.
+        :raises TypeError: for a malformed mapping.
+        """
         if isinstance(mapping, dict):
             if not all(isinstance(x, int) for x in mapping.items() for x in x):
                 raise TypeError('Mapping is dict that contains following structure: '
@@ -226,6 +286,7 @@ class ReactionSubstance(Base):
 
     @cached_property
     def structure(self):
+        """The substance structure with the reaction's atom numbers."""
         if self.mapping:
             st = self.substance.structure.copy()
             st.remap(self.mapping)
@@ -234,6 +295,7 @@ class ReactionSubstance(Base):
 
     @cached_property
     def mapping(self):
+        """Atom mapping as a dict (empty when the numbers are the same)."""
         return dict(self._mapping) if self._mapping else {}
 
 

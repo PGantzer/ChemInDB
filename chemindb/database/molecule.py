@@ -19,6 +19,8 @@
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
 
+"""Organic molecules, their structures and non-organic species, with exact, similarity and substructure searches."""
+
 from .config import Config, Base, return_stmt_result_or_err
 from . import reaction
 from .indexes import MoleculeSimilarityIndex, lsh_band_keys, check_similarity_index
@@ -38,6 +40,14 @@ from sqlalchemy import select, func, cast, and_, or_, ColumnElement, Select, bin
 
 
 class Molecule(Base):
+    """An organic molecule (neutral, only organic elements, see :func:`~chemindb.utils.validate_molecule`).
+
+    A molecule has one canonical structure and optionally alternative structures (tautomers, other
+    representations) with the same atom numbers; all of them are found by exact search.
+
+    Search methods work both on a stored molecule (``mol.similars()``) and on a chython structure
+    (``Molecule.similars(structure, session=session)``).
+    """
     __tablename__ = 'molecule'
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -48,6 +58,17 @@ class Molecule(Base):
     )
 
     def __init__(self, mol: Union[MoleculeContainer, str], session: Session, *, config: Optional[Config] = None):
+        """New molecule with its canonical structure. Add it to the session and commit to store it.
+
+        Structures are stored as given: canonicalize them first (``mol.canonicalize()``) so that the same
+        molecule always gets the same signature.
+
+        :param mol: chython.MoleculeContainer or SMILES of a single molecule.
+        :param session: session.
+        :param config: Config to read the fingerprint settings from (a new one by default).
+        :raises TypeError: for another input type.
+        :raises ValueError: if the structure has several components.
+        """
         if isinstance(mol, str):
             mol = chython_smiles(mol)
         if not isinstance(mol, MoleculeContainer):
@@ -61,6 +82,7 @@ class Molecule(Base):
 
     @cached_property
     def canonic_structure(self) -> 'MoleculeStructure':
+        """The canonical :class:`MoleculeStructure` of this molecule."""
         se = object_session(self)
         return se.scalar(select(MoleculeStructure)
                          .where(MoleculeStructure.molecule_id == self.id)
@@ -69,6 +91,7 @@ class Molecule(Base):
 
     @staticmethod
     def __role_filter(stmt, is_product: Optional[bool] = None):  # True for products, False - reactants as in DB
+        """Restricts to products (True), reactants (False) or both (None)."""
         if is_product is not None:
             if not isinstance(is_product, bool):
                 raise ValueError("is_product should be boolean (True for product, False for reactant) or None")
@@ -79,6 +102,9 @@ class Molecule(Base):
 
     @classmethod
     def __reactions_from_molecules(cls, request_core, ordered: bool = True, is_product: Optional[bool] = None, request_only: bool = False):
+        """Reactions that contain molecules of ``request_core`` (a select of ``molecule_id`` and ``t``).
+        Rows are (Reaction, Molecule, t), or (reaction_id, molecule_id, t) with request_only.
+        """
         from .substance import SubstanceStructure
 
         molecules_cte = request_core.cte()
@@ -106,12 +132,24 @@ class Molecule(Base):
 
     @staticmethod
     def get(session: Session, mol: MoleculeContainer):
+        """Exact search.
+
+        :param session: session.
+        :param mol: chython.MoleculeContainer; matches the canonical structure or an alternative one.
+        :return: the stored Molecule, or None.
+        :raises TypeError: if mol is not a chython.MoleculeContainer.
+        """
         if not isinstance(mol, MoleculeContainer):
             raise TypeError("chython.MoleculeContainer should be provided")
         ms = MoleculeStructure.get(session, signature=get_canonic_signature(mol), eager_load_mol=True)
         return ms.molecule if ms else None
 
     def reactions(self, is_product: Optional[bool] = None):
+        """Reactions in which this molecule takes part.
+
+        :param is_product: True for reactions producing it, False for reactions consuming it, None for both.
+        :return: iterable of Reaction.
+        """
         from .substance import SubstanceStructure
         stmt = (select(reaction.Reaction)
                 .join(reaction.ReactionSubstance, reaction.ReactionSubstance.reaction_id == reaction.Reaction.id)
@@ -125,6 +163,14 @@ class Molecule(Base):
     @classmethod
     def get_reactions_with(cls, m_structure: MoleculeContainer, is_product: Optional[bool] = None,
                            request_only: bool = False, session: Optional[Session] = None):
+        """Reactions containing a molecule given by its structure (canonical or alternative structure).
+
+        :param m_structure: chython.MoleculeContainer.
+        :param is_product: True for products only, False for reactants only, None for both.
+        :param request_only: return the SQLAlchemy statement instead of executing it.
+        :param session: session (not needed with request_only).
+        :return: iterable of Reaction, or a Select with request_only.
+        """
         from .substance import SubstanceStructure, Substance
         from .reaction import ReactionSubstance, Reaction
 
@@ -143,6 +189,7 @@ class Molecule(Base):
 
     @classmethod
     def __similarity_filtering(cls, fingerprint: list, config: Config) -> ColumnElement:
+        """SQL condition selecting the LSH buckets of a fingerprint, with the settings the index was built with."""
         # uses the settings the index was BUILT with, so searches keep working after a settings
         # change until the next update_similarity_index() rebuilds it
         built = config.lsh_index_settings
@@ -154,6 +201,9 @@ class Molecule(Base):
 
     @classmethod
     def _similarity(cls, fingerprint: list, config: Config, tanimoto_limit: Optional[float], ordered: bool = True) -> Select:
+        """Similarity search statement: rows (Molecule, MoleculeStructure, t), one per molecule with its most
+        similar structure (canonical first on ties), t >= tanimoto_limit, ordered by t descending if ordered.
+        """
         fp = sorted({int(x) for x in fingerprint})
         candidates = (select(func.distinct(func.unnest(MoleculeSimilarityIndex.records)).label("m"))
                       .where(cls.__similarity_filtering(fp, config)).subquery())
@@ -174,6 +224,25 @@ class Molecule(Base):
 
     def similars(self: Union[MoleculeContainer, "Molecule"], ordered: bool = True, request_only: bool = False,
                  tanimoto_limit: Optional[float | int] = None, session: Optional[Session] = None, config: Optional[Config] = None):
+        """Molecules similar to a query (Tanimoto similarity of fingerprints).
+
+        Candidates come from the LSH similarity index, so the search is fast but approximate: some similar
+        molecules can be missed, mostly close to the limit. Scores are exact Tanimoto values.
+
+        Call as ``mol.similars()`` on a stored Molecule, or ``Molecule.similars(structure, session=session)``.
+
+        :param ordered: sort by similarity, most similar first.
+        :param request_only: return the SQLAlchemy statement instead of executing it.
+        :param tanimoto_limit: minimal similarity in ]0, 1]; ``lsh_threshold`` from the settings by default.
+            Limits far below ``lsh_threshold`` find few molecules: the index is built for that threshold.
+        :param session: session (not needed for a stored Molecule).
+        :param config: Config to read settings from (a new one by default).
+        :return: rows (Molecule, MoleculeStructure, t), one per molecule, with its most similar structure.
+        :raises RuntimeError: if the similarity index was never built, or no session is available.
+        :raises TypeError: if the query is not a Molecule or chython.MoleculeContainer.
+        :raises ValueError: for an invalid tanimoto_limit.
+        :warns UserWarning: if some structures are not indexed yet, or the settings changed since the last build.
+        """
         s = object_session(self) if isinstance(self, Molecule) and (session is None or not isinstance(session, Session)) else session
         if s is None:
             raise RuntimeError("Object is not bound to a session and no session provided.")
@@ -197,11 +266,24 @@ class Molecule(Base):
 
 
     def similars_in_reactions(self, ordered:bool = True, is_product: Optional[bool] = None, tanimoto_limit: Optional[float | int] = None):
+        """Reactions containing molecules similar to this one; see :meth:`get_similars_in_reactions`."""
         return self.get_similars_in_reactions(self.canonic_structure.structure, object_session(self), tanimoto_limit, ordered, is_product, False)
 
     @classmethod
     def get_similars_in_reactions(cls, structure: MoleculeContainer, session: Optional[Session], tanimoto_limit: Optional[float | int] = None,
                                   ordered: bool = True, is_product: Optional[bool] = None, request_only: bool = False, config: Optional[Config] = None):
+        """Reactions containing molecules similar to a query structure.
+
+        :param structure: chython.MoleculeContainer.
+        :param session: session.
+        :param tanimoto_limit: minimal similarity of the molecules; ``lsh_threshold`` by default.
+        :param ordered: sort by similarity, most similar first.
+        :param is_product: True for products only, False for reactants only, None for both.
+        :param request_only: return the SQLAlchemy statement instead of executing it.
+        :param config: Config to read settings from (a new one by default).
+        :return: rows (Reaction, Molecule, t), one per reaction and matching molecule;
+            with request_only, a Select of (reaction_id, molecule_id, t).
+        """
         if not isinstance(structure, MoleculeContainer):
             raise TypeError("Only chython.MoleculeContainer can be used")
         if session is None or not isinstance(session, Session):
@@ -221,6 +303,13 @@ class Molecule(Base):
 
     @classmethod
     def _substructure_all(cls, fingerprint: list[int], prefilter: bool = True, tanimoto_limit: Optional[float] = None, ordered = True):
+        """Substructure screening statement: structures whose fingerprint contains the query fingerprint.
+        Rows are (Molecule, MoleculeStructure, t) with t = query fingerprint size / structure fingerprint size
+        (equal to the Tanimoto similarity, since one fingerprint contains the other). Not verified:
+        see :meth:`_verified_substructures`.
+
+        :param prefilter: only structures whose fingerprint is at most about 10 times larger than the query's.
+        """
         len_fp = len(fingerprint)
         t_expr = (len_fp / cast(MoleculeStructure.fingerprint_len, Float)).label("t")
 
@@ -244,6 +333,7 @@ class Molecule(Base):
 
     @staticmethod
     def _verified_substructures(query: MoleculeContainer, result, _: Session):
+        """Keeps the true substructure matches (graph check), one row per molecule."""
         seen = set()
         for m, ms, t in result:
             if m.id not in seen and query.is_substructure(ms.structure):
@@ -253,14 +343,23 @@ class Molecule(Base):
 
     def substructures(self: Union[MoleculeContainer, "Molecule"], ordered: bool = True, tanimoto_limit: Optional[float | int] = None,
                       session: Optional[Session] = None, config: Optional[Config] = None):
-        """
-        :param ordered: Return substructures ordered by similarity
-        :param tanimoto_limit: takes tanimoto limit from config table of DB, can be overridden, to go for
-        lower similarities, that we do not recommend. This could lead to erroneous interpretation that request
-        will give ALL other molecules from DB, but in fact it will give only rest of the molecules from the buckets
-        of LSH algorithm. So in order to go for lower similarities reconfigure DB and re-index it
-        with new similarity limit
-        :return: generator like CursorHolder object
+        """Molecules containing the query as a substructure.
+
+        Candidates are screened with fingerprints, then each one is checked by graph matching, so every
+        result is a real match. Each molecule is returned once.
+
+        Call as ``mol.substructures()`` on a stored Molecule, or ``Molecule.substructures(query, session=session)``.
+
+        :param ordered: sort by t, largest first (molecules closest in size to the query first).
+        :param tanimoto_limit: minimal t in ]0, 1], where t = query fingerprint size / molecule fingerprint size;
+            ``lsh_threshold`` from the settings by default, which only finds molecules close in size to the query.
+            Use a low value (e.g. 0.1) to find the query in larger molecules.
+        :param session: session (not needed for a stored Molecule).
+        :param config: Config to read settings from (a new one by default).
+        :return: iterator of (Molecule, MoleculeStructure, t).
+        :raises RuntimeError: if no session is available.
+        :raises TypeError: if the query is not a Molecule or chython.MoleculeContainer.
+        :raises ValueError: for an invalid tanimoto_limit.
         """
         s = object_session(self) if isinstance(self, Molecule) and (session is None or not isinstance(session, Session)) else session
         if s is None:
@@ -289,6 +388,9 @@ class Molecule(Base):
 
     def substructures_in_reactions(self, ordered: bool = True, tanimoto_limit: Optional[float | int] = None,
                                    is_product: Optional[bool] = None, config: Optional[Config] = None):
+        """Reactions containing molecules that contain this one as a substructure;
+        see :meth:`get_substructures_in_reactions`.
+        """
         session = object_session(self)
         if session is None:
             raise RuntimeError("Object is not bound to a session and no session provided.")
@@ -302,6 +404,18 @@ class Molecule(Base):
     def get_substructures_in_reactions(cls, structure: MoleculeContainer, ordered: bool = True, tanimoto_limit: Optional[float | int] = None,
                                        is_product: Optional[bool] = None, request_only: bool = False, session: Optional[Session] = None,
                                        config: Optional[Config] = None):
+        """Reactions containing molecules that contain the query as a substructure (verified matches only).
+
+        :param structure: chython.MoleculeContainer.
+        :param ordered: sort by t, largest first.
+        :param tanimoto_limit: minimal t, see :meth:`substructures`; ``lsh_threshold`` by default.
+        :param is_product: True for products only, False for reactants only, None for both.
+        :param request_only: return the SQLAlchemy statement instead of executing it (the substructure
+            search itself still runs, to collect the verified molecules).
+        :param session: session.
+        :param config: Config to read settings from (a new one by default).
+        :return: rows (Reaction, Molecule, t); with request_only, a Select of (reaction_id, molecule_id, t).
+        """
         if not isinstance(structure, MoleculeContainer):
             raise TypeError("Only chython.MoleculeContainer can be used")
         if session is None or not isinstance(session, Session):
@@ -325,6 +439,12 @@ class Molecule(Base):
 
 
 class MoleculeStructure(Base):
+    """One structure of a :class:`Molecule`: the canonical one, or an alternative one (tautomer, other
+    representation) with the same atom numbers.
+
+    Stores the packed chython structure, its SMILES, signature (exact search) and fingerprint
+    (similarity and substructure search). New structures are queued for the similarity index.
+    """
     __tablename__ = 'molecule_structure'
     __table_args__ = (Index('uniq_canonic', 'molecule_id', unique=True,
                             postgresql_where=text('is_canonic')),
@@ -348,6 +468,20 @@ class MoleculeStructure(Base):
     def __init__(self, mol: Union[bytes, MoleculeContainer], molecule: Molecule, is_canonic: bool = True, *,
                  fingerprint: Optional[List[int]] = None, signature: Optional[bytes] = None, smiles: Optional[str] = None,
                  fast_mapping: Optional[List[int]] = None, session: Optional[Session] = None, config: Optional[Config] = None):
+        """:param mol: chython.MoleculeContainer of a single molecule, or a packed structure (then signature,
+            fingerprint, smiles and fast_mapping are required and not checked).
+        :param molecule: the Molecule this structure belongs to.
+        :param is_canonic: True for the first structure of a new molecule, False for alternative structures.
+        :param fingerprint: precomputed fingerprint (computed by default).
+        :param signature: precomputed signature (computed by default).
+        :param smiles: precomputed SMILES (computed by default).
+        :param fast_mapping: atom order of the SMILES (computed by default).
+        :param session: session used to read the fingerprint settings.
+        :param config: Config to read the fingerprint settings from (a new one by default).
+        :raises ValueError: if the structure has several components, if a new molecule's first structure is
+            not canonical, if a second canonical structure is added, or if an alternative structure does not
+            have the same atom numbers, elements and isotopes as the canonical one.
+        """
         if isinstance(mol, bytes):  # low-level. errors not controlled
             if signature is None or fingerprint is None or smiles is None or fast_mapping is None:
                 raise ValueError('for dumps signature, fingerprint, smiles and fast_mapping is required')
@@ -384,11 +518,21 @@ class MoleculeStructure(Base):
 
     @cached_property
     def structure(self) -> MoleculeContainer:
+        """The chython.MoleculeContainer of this structure."""
         return MoleculeContainer.unpack(self._structure)
 
     @staticmethod
     def get(session: Session, signature: Optional[str] = None,
             mol: Optional[Union[str, MoleculeContainer]] = None, eager_load_mol: bool = False,):
+        """Exact search of a structure.
+
+        :param session: session.
+        :param signature: signature (see :func:`~chemindb.utils.get_canonic_signature`), or
+        :param mol: chython.MoleculeContainer or SMILES.
+        :param eager_load_mol: also load its Molecule in the same query.
+        :return: the MoleculeStructure, or None.
+        :raises TypeError: if neither a signature nor a molecule is given.
+        """
         if ((not mol or (not isinstance(mol, str) and not isinstance(mol, MoleculeContainer)))
                 and (not signature or not isinstance(signature, str))):
             raise TypeError('Signature or chython.MoleculeContainer container or SMILES string expected')
@@ -399,6 +543,10 @@ class MoleculeStructure(Base):
 
 
 class NonOrganic(Base):
+    """A species that is not an organic molecule in the sense of :func:`~chemindb.utils.validate_molecule`:
+    ions, charged species, metals and other elements. Stored and found by exact search only
+    (no fingerprint, no similarity or substructure search).
+    """
     __tablename__ = 'non_organic'
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -413,6 +561,12 @@ class NonOrganic(Base):
 
     def __init__(self, mol: Union[bytes, MoleculeContainer], /, *, signature: Optional[bytes] = None,
                  smiles: Optional[str] = None, fast_mapping: Optional[List[int]] = None):
+        """:param mol: chython.MoleculeContainer, or a packed structure (then signature, smiles and fast_mapping
+            are required).
+        :param signature: precomputed signature (computed by default).
+        :param smiles: precomputed SMILES (computed by default).
+        :param fast_mapping: atom order of the SMILES (computed by default).
+        """
         if isinstance(mol, bytes):
             if signature is None or smiles is None or fast_mapping is None:
                 raise ValueError('for dumps signature is required')
@@ -429,11 +583,20 @@ class NonOrganic(Base):
 
     @cached_property
     def structure(self) -> MoleculeContainer:
+        """The chython.MoleculeContainer of this species."""
         return MoleculeContainer.unpack(self._structure)
 
 
     @classmethod
     def get(cls, session: Session, signature: Optional[str] = None, mol: Optional[Union[str, MoleculeContainer]] = None):
+        """Exact search.
+
+        :param session: session.
+        :param signature: signature (see :func:`~chemindb.utils.get_canonic_signature`), or
+        :param mol: chython.MoleculeContainer or SMILES.
+        :return: the stored NonOrganic, or None.
+        :raises TypeError: if neither a signature nor a molecule is given.
+        """
         if ((not mol or (not isinstance(mol, str) and not isinstance(mol, MoleculeContainer)))
                 and (not signature or not isinstance(signature, str))):
             raise TypeError('Signature or chython.MoleculeContainer container or SMILES string expected')
@@ -446,6 +609,7 @@ class NonOrganic(Base):
 
     @staticmethod
     def __role_filter(stmt, is_product: Optional[bool] = None):  # True for products, False - reactants as in DB
+        """Restricts to products (True), reactants (False) or both (None)."""
         if is_product is not None:
             if not isinstance(is_product, bool):
                 raise ValueError("is_product should be boolean (True for product, False for reactant) or None")
@@ -453,6 +617,11 @@ class NonOrganic(Base):
         return stmt
 
     def reactions(self, is_product: Optional[bool] = None):
+        """Reactions in which this species takes part.
+
+        :param is_product: True for reactions producing it, False for reactions consuming it, None for both.
+        :return: iterable of Reaction.
+        """
         from .substance import SubstanceStructure
         stmt = (select(reaction.Reaction)
                 .join(reaction.ReactionSubstance, reaction.ReactionSubstance.reaction_id == reaction.Reaction.id)
@@ -465,6 +634,14 @@ class NonOrganic(Base):
     @classmethod
     def get_reactions_with(cls, m_structure: MoleculeContainer, is_product: Optional[bool] = None,
                            request_only: bool = False, session: Optional[Session] = None):
+        """Reactions containing a species given by its structure.
+
+        :param m_structure: chython.MoleculeContainer.
+        :param is_product: True for products only, False for reactants only, None for both.
+        :param request_only: return the SQLAlchemy statement instead of executing it.
+        :param session: session (not needed with request_only).
+        :return: iterable of Reaction, or a Select with request_only.
+        """
         from .substance import SubstanceStructure, Substance
         from .reaction import ReactionSubstance, Reaction
 

@@ -18,6 +18,8 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with this program; if not, see <https://www.gnu.org/licenses/>.
 #
+"""Helper functions shared by the database classes: signatures, organic check, similarity limits."""
+
 from chython import MoleculeContainer, smiles
 from datasketch import MinHashLSH
 from hashlib import sha512
@@ -25,12 +27,27 @@ organic_set = {'B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'}
 
 
 def get_canonic_signature(mol: MoleculeContainer | str) -> str:
+    """Signature of a molecule: SHA-512 hex digest of its SMILES string as written by chython.
+
+    The signature is the key of exact search, so the same molecule must always be given in the same form
+    (e.g. canonicalized with ``mol.canonicalize()``): aromatic and Kekulé forms give different signatures.
+
+    :param mol: chython.MoleculeContainer or SMILES string.
+    :return: 128-character hexadecimal string.
+    """
     if isinstance(mol, str):
         mol = smiles(mol)
     return sha512(str(mol).encode()).hexdigest()
 
 
 def validate_molecule(mol):
+    """Tells whether a molecule is stored as an organic :class:`~chemindb.database.Molecule`
+    (with fingerprint, searchable by similarity and substructure) or as a :class:`~chemindb.database.NonOrganic`.
+
+    :param mol: chython.MoleculeContainer.
+    :return: True if the molecule has no net charge and only contains B, C, N, O, Si, P, S, Se, F, Cl, Br, I
+        (hydrogens are implicit), False otherwise.
+    """
     if int(mol):
         return False
     for n, a in mol.atoms():
@@ -40,12 +57,21 @@ def validate_molecule(mol):
 
 
 def check_tanimoto_limit(limit):
+    """Validates a Tanimoto limit.
+
+    :param limit: number in ]0, 1] (bool is refused).
+    :return: the limit as float.
+    :raises ValueError: if the limit is not a number in ]0, 1].
+    """
     if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 0. < limit <= 1.:
         raise ValueError(f"tanimoto_limit must be a number in (0, 1], got {limit!r} ({type(limit).__name__})")
     return float(limit)
 
 
 class MinHashLSH(MinHashLSH):
+    """datasketch.MinHashLSH whose band keys are integers instead of bytes, so that they can be stored
+    in the BigInteger ``key`` column of :class:`~chemindb.database.MoleculeSimilarityIndex`.
+    """
 
     def _byteswap(self, hs):
         return int.from_bytes(hs.byteswap().data, 'big')
