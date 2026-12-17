@@ -23,7 +23,7 @@
 from chython import MoleculeContainer, smiles
 from datasketch import MinHashLSH
 from hashlib import sha512
-organic_set = {'B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'}
+organic_set = {'H', 'B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Se', 'F', 'Cl', 'Br', 'I'}
 
 
 def get_canonic_signature(mol: MoleculeContainer | str) -> str:
@@ -42,7 +42,12 @@ def get_canonic_signature(mol: MoleculeContainer | str) -> str:
 
 def validate_molecule(mol):
     """Tells whether a molecule is stored as an organic :class:`~chemindb.database.Molecule`
-    (with fingerprint, searchable by similarity and substructure) or as a :class:`~chemindb.database.NonOrganic`.
+    (neutral, with atoms of organic_set only. Has a fingerprint, is searchable by similarity and substructure)
+    or as a :class:`~chemindb.database.NonOrganic`.
+
+    Hydrogen atoms are accepted where canonicalization keeps them explicit: isotopes (deuterium, tritium, as in
+    CDCl3 or D2O) and H2. A plain explicit H on another atom (e.g. [H]c1ccccc1, not canonicalized) is refused: it
+    would make a second molecule beside its implicit-H form (benzene); canonicalize() makes such hydrogens implicit.
 
     :param mol: chython.MoleculeContainer.
     :return: True if the molecule has no net charge and only contains B, C, N, O, Si, P, S, Se, F, Cl, Br, I
@@ -52,6 +57,8 @@ def validate_molecule(mol):
         return False
     for n, a in mol.atoms():
         if a.atomic_symbol not in organic_set:
+            return False
+        if a.atomic_symbol == 'H' and a.isotope in (None, 1) and any(mol.atom(m).atomic_symbol != 'H' for m in mol._bonds[n]):
             return False
     return True
 

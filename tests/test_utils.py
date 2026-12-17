@@ -22,9 +22,19 @@ def test_tanimoto_limit_invalid(value):
 @pytest.mark.parametrize('smi, organic', [
     ('CCO', True), ('c1ccccc1Br', True), ('O', True), ('CS(=O)(=O)Cl', True), ('C[Si](C)(C)O', True),
     ('[Na+]', False), ('[Cl-]', False), ('[Fe]', False), ('C[Sn](C)(C)C', False),
+    # hydrogen atoms: isotopes and H2 are organic, a plain explicit H on another atom is not (not canonicalized)
+    ('ClC(Cl)(Cl)[2H]', True), ('[2H]O[2H]', True), ('[3H]C', True), ('[H][H]', True), ('[2H][2H]', True),
+    ('[H]c1ccccc1', False), ('[H]O[H]', False), ('[H-]', False), ('[H+]', False),
 ])
 def test_validate_molecule(smi, organic):
     assert validate_molecule(smiles(smi)) is organic
+
+
+@pytest.mark.parametrize('smi, canonic', [('[H]c1ccccc1', 'c1ccccc1'), ('[H]O[H]', 'O')])
+def test_explicit_hydrogens_organic_once_canonicalized(smi, canonic):
+    mol = smiles(smi)
+    mol.canonicalize()
+    assert validate_molecule(mol) and str(mol) == canonic
 
 
 def test_signature_is_sha512_of_smiles():

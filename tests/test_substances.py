@@ -59,6 +59,31 @@ def test_salt_components_are_non_organic(session, ids):
     assert NonOrganic.get(session, mol='[Na+]').id in {c.component_id for c in sub.components}
 
 
+def test_deuterated_molecules_are_organic(session):
+    """Deuterium is kept as an explicit [2H] atom: CDCl3 is a Molecule, apart from CHCl3, and found by searches."""
+    cdcl3 = Substance('ClC(Cl)(Cl)[2H]', session).components[0]
+    chcl3 = Substance('ClC(Cl)Cl', session).components[0]
+    assert (cdcl3.component_type, chcl3.component_type) == ('molecule', 'molecule')
+    assert cdcl3.component_id != chcl3.component_id
+    assert Molecule.get(session, smiles('ClC(Cl)(Cl)[2H]')).id == cdcl3.component_id
+    assert str(cdcl3.molecule.canonic_structure.structure) == 'ClC(Cl)(Cl)[2H]'
+    assert Substance('[H][H]', session).components[0].component_type == 'molecule'
+
+
+def test_plain_explicit_hydrogen_is_not_a_second_molecule(session, ids):
+    """Not canonicalized, [H]c1ccccc1 stays non-organic, as before H was in the organic set;
+    canonicalized, it is benzene."""
+
+    before = n_molecules(session)
+    assert Substance('[H]c1ccccc1', session).components[0].component_type == 'non_organic'
+    assert n_molecules(session) == before
+
+    mol = smiles('[H]c1ccccc1')
+    mol.canonicalize()
+    assert Substance(mol, session).components[0].component_id == Molecule.get(session, smiles('c1ccccc1')).id
+
+
+
 def test_structure_keeps_input_atom_numbers(session):
     query = smiles('OCC')                           # ethanol, other atom order than the stored one
     sub = Substance(query, session)
