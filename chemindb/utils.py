@@ -40,6 +40,28 @@ def get_canonic_signature(mol: MoleculeContainer | str) -> str:
     return sha512(str(mol).encode()).hexdigest()
 
 
+def get_fingerprint(mol: MoleculeContainer, settings: dict) -> set[int]:
+    """Fingerprint of a molecule for similarity and substructure screening: chython's ``linear_bit_set`` of
+    the molecule without isotopes, so that a labeled compound (CDCl3, D2O, 13CH4...) has the fingerprint of
+    the unlabeled one and the two are found together by similarity search (Tanimoto 1).
+
+    Only the fingerprint ignores isotopes: exact search (signatures) and substructure graph matching keep
+    them, so CDCl3 and CHCl3 stay two molecules. Molecules without isotopes get plain ``linear_bit_set``.
+
+    :param mol: chython.MoleculeContainer, not modified.
+    :param settings: keyword arguments of ``linear_bit_set`` (``fingerprint`` setting of the Config).
+    :return: set of fingerprint bits, as ``linear_bit_set`` gives them.
+    """
+    if any(a.isotope for _, a in mol.atoms()):
+        mol = mol.copy()
+        for _, a in mol.atoms():
+            a.isotope = None
+        mol.kekule()
+        mol.implicify_hydrogens()
+        mol.thiele()
+    return mol.linear_bit_set(**settings)
+
+
 def validate_molecule(mol):
     """Tells whether a molecule is stored as an organic :class:`~chemindb.database.Molecule`
     (neutral, with atoms of organic_set only. Has a fingerprint, is searchable by similarity and substructure)

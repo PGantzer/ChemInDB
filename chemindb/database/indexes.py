@@ -30,7 +30,7 @@ from tqdm import tqdm
 from chython import MoleculeContainer
 
 from .config import Config, Base
-from ..utils import MinHashLSH
+from ..utils import MinHashLSH, get_fingerprint
 
 from sqlalchemy.types import BigInteger, ARRAY, Integer
 from sqlalchemy.orm import mapped_column, Mapped, Session
@@ -240,7 +240,7 @@ def recompute_fingerprints(session: Session, batch_size: int = 1000, commit: boo
                                               .limit(batch_size)).all():
             values = []
             for idx, packed in tqdm(rows, desc="Recomputing fingerprints", leave=False):
-                fp = MoleculeContainer.unpack(packed).linear_bit_set(**fp_config)
+                fp = get_fingerprint(MoleculeContainer.unpack(packed), fp_config)
                 values.append({'id': idx, 'fingerprint': fp, 'fingerprint_len': len(fp)})
             session.execute(update(MoleculeStructure), values)
             last, n = rows[-1][0], n + len(rows)

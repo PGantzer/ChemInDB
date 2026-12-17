@@ -55,7 +55,8 @@ class Config(Base):
 
     Keys written by the migrations and by the library:
 
-    - ``fingerprint``: keyword arguments of chython's ``linear_bit_set`` used for every structure.
+    - ``fingerprint``: keyword arguments of chython's ``linear_bit_set`` used for every structure
+      (computed without isotopes, see :func:`~chemindb.utils.get_fingerprint`).
     - ``lsh_num_permute``: number of MinHash permutations of the similarity index.
     - ``lsh_threshold``: Tanimoto threshold the similarity index is built for, also the default limit of searches.
     - ``lsh_index_settings`` and ``hashranges``: written by the index build, describe the current index.

@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import func, select
 
 from chemindb.database import Config, Molecule, MoleculeSimilarityIndex, MoleculeStructure, set_config
+from chemindb.utils import get_fingerprint
 from chemindb_testdata import canon, quiet
 
 DEFAULTS = {
@@ -114,7 +115,7 @@ def test_set_config_fingerprint_recomputes_all_structures(fresh_maker, ids):
     with fresh_maker() as s:
         assert config_values(s)['fingerprint'] == new
         for ms in s.scalars(select(MoleculeStructure)):
-            expected = ms.structure.linear_bit_set(**new)
+            expected = get_fingerprint(ms.structure, new)
             assert sorted(ms.fingerprint) == sorted(expected)
             assert ms.fingerprint_len == len(expected)
         with warnings.catch_warnings():

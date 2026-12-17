@@ -3,7 +3,8 @@ import pytest
 from chython import smiles
 from sqlalchemy import Select, select
 
-from chemindb.database import Config, Molecule, MoleculeStructure
+from chemindb.database import Config, Molecule, MoleculeStructure, Substance, update_similarity_index
+from chemindb.utils import get_fingerprint
 from chemindb_testdata import ALT_MOLECULE, MOLECULES, alternative_form, canon
 
 SIMILARITY_QUERIES = ['ethanol', 'butanol', 'toluene', 'benzoic acid', 'acetanilide', 'cyclohexanone', 'naphthalene']
@@ -102,7 +103,7 @@ def test_similars_input_errors(session):
 @pytest.mark.parametrize('query', SUBSTRUCTURE_QUERIES)
 def test_substructures_match_brute_force(session, query):
     q = smiles(query)
-    q_fp = q.linear_bit_set(**Config().get('fingerprint', session))
+    q_fp = get_fingerprint(q, Config().get('fingerprint', session))
     hits = list(Molecule.substructures(q, session=session, tanimoto_limit=0.1))
 
     expected = {}
@@ -144,3 +145,26 @@ def test_substructures_contains_itself(session, ids):
 
 def test_substructures_nothing_found(session):
     assert list(Molecule.substructures(smiles('C1CCCCCCC1'), session=session, tanimoto_limit=0.1)) == []
+
+
+def test_isotopes_ignored_by_screening_not_by_matching(fresh_maker):
+    """Fingerprints ignore isotopes: CHCl3 and CDCl3 are similar with t = 1, and an unlabeled query finds
+    labeled molecules as substructures at the default limit. Exact search and graph matching keep isotopes."""
+    with fresh_maker() as s:
+        for smi in ('ClC(Cl)Cl', 'ClC(Cl)(Cl)[2H]', '[2H]c1c([2H])c([2H])c([2H])c([2H])c1[2H]'):
+            Substance(canon(smi), s)
+        s.commit()
+        update_similarity_index(s)
+        chcl3, cdcl3 = Molecule.get(s, canon('ClC(Cl)Cl')).id, Molecule.get(s, canon('ClC(Cl)(Cl)[2H]')).id
+        benzene, benzene_d6 = (Molecule.get(s, canon('c1ccccc1')).id,
+                               Molecule.get(s, canon('[2H]c1c([2H])c([2H])c([2H])c([2H])c1[2H]')).id)
+        assert chcl3 != cdcl3 and benzene != benzene_d6
+
+        for query in ('ClC(Cl)Cl', 'ClC(Cl)(Cl)[2H]'):
+            hits = {m.id: t for m, _, t in Molecule.similars(canon(query), session=s)}
+            assert hits[chcl3] == pytest.approx(1) and hits[cdcl3] == pytest.approx(1)
+
+        assert {benzene, benzene_d6} <= {m.id for m, _, _ in Molecule.substructures(canon('c1ccccc1'), session=s)}
+        assert {chcl3, cdcl3} <= {m.id for m, _, _ in Molecule.substructures(canon('ClC(Cl)Cl'), session=s)}
+        labeled = {m.id for m, _, _ in Molecule.substructures(canon('ClC(Cl)(Cl)[2H]'), session=s)}
+        assert cdcl3 in labeled and chcl3 not in labeled

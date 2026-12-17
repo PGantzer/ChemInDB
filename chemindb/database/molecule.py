@@ -24,7 +24,7 @@
 from .config import Config, Base, return_stmt_result_or_err
 from . import reaction
 from .indexes import MoleculeSimilarityIndex, lsh_band_keys, check_similarity_index
-from ..utils import get_canonic_signature, check_tanimoto_limit
+from ..utils import get_canonic_signature, check_tanimoto_limit, get_fingerprint
 
 from functools import cached_property, partial
 from typing import Union, Optional, List
@@ -257,7 +257,7 @@ class Molecule(Base):
         if isinstance(self, Molecule):
             fingerprint = self.canonic_structure.fingerprint
         elif isinstance(self, MoleculeContainer):
-            fingerprint = self.linear_bit_set(**config.fingerprint)
+            fingerprint = get_fingerprint(self, config.fingerprint)
         else:
             raise TypeError("Only chython.MoleculeContainer or chemindb.Molecule")
         request_pack = Molecule._similarity(fingerprint, config, tanimoto_limit=tanimoto_limit, ordered=ordered)
@@ -372,7 +372,7 @@ class Molecule(Base):
             fingerprint = self.canonic_structure.fingerprint
             query = self.canonic_structure.structure
         elif isinstance(self, MoleculeContainer):
-            fingerprint = self.linear_bit_set(**config.fingerprint)
+            fingerprint = get_fingerprint(self, config.fingerprint)
             query = self
         else:
             raise TypeError("Expected chython.MoleculeContainer or cheminDB.Molecule")
@@ -511,7 +511,7 @@ class MoleculeStructure(Base):
             if fingerprint is None:
                 if config is None:
                     config = Config()
-                fingerprint = mol.linear_bit_set(**config.get('fingerprint', session))
+                fingerprint = get_fingerprint(mol, config.get('fingerprint', session))
             mol = mol.pack()
         super().__init__(_structure=mol, fingerprint=fingerprint, fingerprint_len=len(fingerprint), molecule=molecule,
                          signature=signature, is_canonic=is_canonic, smiles=smiles, _fast_mapping=fast_mapping)

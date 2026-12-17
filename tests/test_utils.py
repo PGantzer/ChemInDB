@@ -4,7 +4,15 @@ from hashlib import sha512
 import pytest
 from chython import smiles
 
-from chemindb.utils import check_tanimoto_limit, get_canonic_signature, validate_molecule
+from chemindb.utils import check_tanimoto_limit, get_canonic_signature, get_fingerprint, validate_molecule
+
+FP = {'min_radius': 1, 'max_radius': 6, 'length': 2048, 'number_active_bits': 2, 'number_bit_pairs': 4}
+
+
+def canonical(smi):
+    mol = smiles(smi)
+    mol.canonicalize()
+    return mol
 
 
 @pytest.mark.parametrize('value, expected', [(0.7, 0.7), (1, 1.0), (1.0, 1.0), (0.01, 0.01)])
@@ -51,3 +59,24 @@ def test_signature_independent_of_atom_order(a, b):
 @pytest.mark.parametrize('a, b', [('CCO', 'COC'), ('Cc1ccccc1', 'c1ccccc1'), ('CC(=O)O', 'CC(=O)[O-]')])
 def test_signature_differs_between_molecules(a, b):
     assert get_canonic_signature(smiles(a)) != get_canonic_signature(smiles(b))
+
+
+@pytest.mark.parametrize('labeled, plain', [
+    ('ClC(Cl)(Cl)[2H]', 'ClC(Cl)Cl'), ('[2H]O[2H]', 'O'), ('[2H]C([2H])([2H])O[2H]', 'CO'), ('[H][2H]', '[H][H]'),
+    ('[2H][2H]', '[H][H]'), ('[2H]c1c([2H])c([2H])c([2H])c([2H])c1[2H]', 'c1ccccc1'), ('[2H]c1ccc2ccccc2c1', 'c1ccc2ccccc2c1'),
+    ('[2H]n1ccc2ccccc12', 'c1ccc2[nH]ccc2c1'), ('[2H]C([2H])([2H])c1ccccc1', 'Cc1ccccc1'), ('[13CH4]', 'C'),
+    ('[18OH2]', 'O'), ('[3H]C', 'C'),
+])
+def test_fingerprint_ignores_isotopes(labeled, plain):
+    """A labeled compound has the fingerprint of the unlabeled one; the molecule itself is not modified."""
+    mol = canonical(labeled)
+    before = str(mol)
+    assert sorted(get_fingerprint(mol, FP)) == sorted(canonical(plain).linear_bit_set(**FP))
+    assert str(mol) == before
+    assert get_canonic_signature(mol) != get_canonic_signature(canonical(plain))   # exact search keeps isotopes
+
+
+@pytest.mark.parametrize('smi', ['CCO', 'c1ccccc1', '[H][H]', 'CC(=O)[O-].[NH4+]', 'C[C@H](N)C(=O)O'])
+def test_fingerprint_without_isotopes_unchanged(smi):
+    mol = canonical(smi)
+    assert get_fingerprint(mol, FP) == mol.linear_bit_set(**FP)
