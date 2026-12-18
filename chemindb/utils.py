@@ -87,17 +87,18 @@ def implicit_hydrogens_query(mol: MoleculeContainer) -> MoleculeContainer:
 
 
 def validate_molecule(mol):
-    """Tells whether a molecule is stored as an organic :class:`~chemindb.database.Molecule`
-    (neutral, with atoms of organic_set only. Has a fingerprint, is searchable by similarity and substructure)
-    or as a :class:`~chemindb.database.NonOrganic`.
+    """Tells whether a :class:`~chemindb.database.Substance` (and so a Reaction) stores a structure as an
+    organic :class:`~chemindb.database.Molecule` (neutral, with atoms of organic_set only. Has a fingerprint,
+    is searchable by similarity and substructure) or as a :class:`~chemindb.database.NonOrganic`.
 
     Hydrogen atoms are accepted where canonicalization keeps them explicit: isotopes (deuterium, tritium, as in
-    CDCl3 or D2O) and H2. A plain explicit H on another atom (e.g. [H]c1ccccc1, not canonicalized) is refused: it
-    would make a second molecule beside its implicit-H form (benzene); canonicalize() makes such hydrogens implicit.
+    CDCl3 or D2O) and H2. A plain explicit H on another atom (e.g. [H]c1ccccc1, not canonicalized) is refused, so
+    that a Substance does not make a second molecule beside its implicit-H form (benzene); canonicalize() makes
+    such hydrogens implicit. ``Molecule(...)`` itself does not call this function and stores such forms as given.
 
     :param mol: chython.MoleculeContainer.
-    :return: True if the molecule has no net charge and only contains B, C, N, O, Si, P, S, Se, F, Cl, Br, I
-        (hydrogens are implicit), False otherwise.
+    :return: True if the molecule has no net charge, only contains H, B, C, N, O, Si, P, S, Se, F, Cl, Br, I
+        and no plain (non-isotopic) explicit H bonded to another element, False otherwise.
     """
     if int(mol):
         return False

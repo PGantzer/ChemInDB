@@ -36,6 +36,7 @@ from sqlalchemy.orm import mapped_column, Mapped, relationship, object_session, 
 from sqlalchemy.sql.schema import ForeignKey, Index
 from sqlalchemy.sql import text
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy import select, func, cast, and_, or_, ColumnElement, Select, bindparam
 
 
@@ -61,7 +62,9 @@ class Molecule(Base):
         """New molecule with its canonical structure. Add it to the session and commit to store it.
 
         Structures are stored as given: canonicalize them first (``mol.canonicalize()``) so that the same
-        molecule always gets the same signature.
+        molecule always gets the same signature. The structure is not checked with
+        :func:`~chemindb.utils.validate_molecule`: a form with explicit hydrogens ([H]C(Cl)(Cl)Cl) is stored
+        as a Molecule of its own, beside the implicit-H one (ClC(Cl)Cl), with the same fingerprint.
 
         :param mol: chython.MoleculeContainer or SMILES of a single molecule.
         :param session: session.
@@ -212,7 +215,7 @@ class Molecule(Base):
         best = select(MoleculeStructure.id.label("structure_id"), t).where(MoleculeStructure.id.in_(select(candidates.c.m)))
         if tanimoto_limit:
             best = best.where(t >= check_tanimoto_limit(tanimoto_limit))
-        best = (best.distinct(MoleculeStructure.molecule_id)
+        best = (best.ext(distinct_on(MoleculeStructure.molecule_id))
                 .order_by(MoleculeStructure.molecule_id, t.desc(), MoleculeStructure.is_canonic.desc())
                 .subquery())
         request = (select(Molecule, MoleculeStructure, best.c.t)
@@ -548,8 +551,9 @@ class MoleculeStructure(Base):
 
 class NonOrganic(Base):
     """A species that is not an organic molecule in the sense of :func:`~chemindb.utils.validate_molecule`:
-    ions, charged species, metals and other elements. Stored and found by exact search only
-    (no fingerprint, no similarity or substructure search).
+    ions, charged species, metals and other elements, and structures given to a Substance with plain explicit
+    hydrogens that were not canonicalized ([H]C(Cl)(Cl)Cl; ``canonicalize()`` makes them implicit). Stored and
+    found by exact search only (no fingerprint, no similarity or substructure search).
     """
     __tablename__ = 'non_organic'
 
