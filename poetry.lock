@@ -3373,4 +3373,4 @@ test = ["pytest", "websockets"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11"
-content-hash = "88e1c5715a5a32a11f865d3e5907a6bf7c0386b97a33ed2a9bcfb5731286dc61"
+content-hash = "7e46b2a24ec366bac7b48204879a875c21ded92735d38703518c9aa666f6dedc"

@@ -26,7 +26,7 @@ dependencies = [
     'python-dotenv>=1.2',
     'tqdm>=4',
     'psycopg[binary,pool]>=3.3.9,<4.0.0',
-    'chython[racer-default]>=2.21,<3',
+    'chython[racer-default]>=2.19,<3',
 ]
 
 [project.urls]

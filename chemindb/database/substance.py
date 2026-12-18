@@ -156,8 +156,8 @@ class SubstanceStructure(Base):
         :raises ValueError: if molar_fraction is outside ]0, 1].
         """
         if not isinstance(structure, MoleculeContainer):
-            raise TypeError('First element of tuple should be chython.MoleculeContainer',
-                            f' got {type(structure).__name__}: {structure}')
+            raise TypeError("a molecule (SMILES or chython.MoleculeContainer) is expected,"
+                            f" got {type(structure).__name__}: {structure}")
         if molar_fraction is not None:
             if isinstance(molar_fraction, bool) or not isinstance(molar_fraction, (int, float)):
                 raise TypeError(f'molar_fraction should be a number/float in ]0;1], got {molar_fraction!r}')

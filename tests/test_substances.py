@@ -115,6 +115,11 @@ def test_invalid_input(session, bad, error):
         Substance(bad, session)
 
 
+def test_invalid_component_message(session):
+    with pytest.raises(TypeError, match=r'^a molecule \(SMILES or chython.MoleculeContainer\) is expected, got int: 42$'):
+        Substance([(42, 0.5)], session)
+
+
 def test_session_required():
     with pytest.raises(TypeError):
         Substance('CCO', None)

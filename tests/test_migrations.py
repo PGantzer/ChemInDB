@@ -15,46 +15,28 @@ def test_schema_objects(empty_maker):
         assert s.scalar(text("select count(*) from pg_trigger where tgname = 'molecule_structure_similarity_pending'")) == 1
 
 
-def test_isotope_free_fingerprints_migration(server):
-    """4b511f7a8e5b recomputes the fingerprints of structures with isotopes and queues them for the index;
-    the downgrade restores the former fingerprints (computed with isotopes)."""
-    from chython import smiles
-    from sqlalchemy import select
-    from chemindb.database import Config, MoleculeStructure, SimilarityIndexPending, Substance
+def test_single_migration(server):
+    """One migration, kept under the revision id of the development chain's head, so databases created
+    with that chain are already at head."""
+    from importlib.resources import files
+    from alembic.config import Config as AlembicConfig
+    from alembic.script import ScriptDirectory
 
-    name = server.create(f'{server.prefix}_isotopes')
-    server.alembic(name, 'upgrade', '5dd8c3d1e0bd')
-    maker = server.maker(name)
-    with maker() as s:
-        for smi in ('ClC(Cl)(Cl)[2H]', 'ClC(Cl)Cl'):
-            mol = smiles(smi)
-            mol.canonicalize()
-            Substance(mol, s)
-        s.flush()
-        settings = Config().get('fingerprint', s)
-        old = {}
-        for ms in s.scalars(select(MoleculeStructure)):       # fingerprints as written before this revision
-            ms.fingerprint = ms.structure.linear_bit_set(**settings)
-            ms.fingerprint_len = len(ms.fingerprint)
-            old[ms.smiles] = sorted(ms.fingerprint)
-        s.execute(SimilarityIndexPending.__table__.delete())
-        s.commit()
-    assert old['ClC(Cl)(Cl)[2H]'] != old['ClC(Cl)Cl']
+    scripts = ScriptDirectory.from_config(AlembicConfig(str(files('chemindb') / 'migrations' / 'alembic.ini')))
+    assert [r.revision for r in scripts.walk_revisions()] == ['4b511f7a8e5b']
 
-    def state():
-        with maker() as s:
-            fps = {ms.smiles: sorted(ms.fingerprint) for ms in s.scalars(select(MoleculeStructure))}
-            lens = {ms.smiles: ms.fingerprint_len for ms in s.scalars(select(MoleculeStructure))}
-            pending = {ms.smiles for ms in s.scalars(select(MoleculeStructure).join(
-                SimilarityIndexPending, SimilarityIndexPending.structure_id == MoleculeStructure.id))}
-            return fps, lens, pending
 
-    server.alembic(name, 'upgrade', '4b511f7a8e5b')
-    fps, lens, pending = state()
-    assert fps['ClC(Cl)(Cl)[2H]'] == fps['ClC(Cl)Cl'] == old['ClC(Cl)Cl']
-    assert lens['ClC(Cl)(Cl)[2H]'] == len(old['ClC(Cl)Cl'])
-    assert pending == {'ClC(Cl)(Cl)[2H]'}
-
-    server.alembic(name, 'downgrade', '5dd8c3d1e0bd')
-    fps, _, _ = state()
-    assert fps == old
+def test_downgrade_and_upgrade_again(server):
+    """downgrade base removes every object of the schema; upgrade head builds it again."""
+    name = server.create(f'{server.prefix}_roundtrip')
+    server.alembic(name, 'upgrade', 'head')
+    server.alembic(name, 'downgrade', 'base')
+    with server.maker(name)() as s:
+        assert set(inspect(s.connection()).get_table_names()) == {'alembic_version'}
+        assert s.scalar(text("select count(*) from pg_extension where extname = 'intarray'")) == 0
+        assert s.scalar(text("select count(*) from pg_type where typname = 'component_types'")) == 0
+        assert s.scalar(text("select count(*) from pg_proc where proname = 'queue_for_similarity_index'")) == 0
+    server.alembic(name, 'upgrade', 'head')
+    server.alembic(name, 'check')
+    with server.maker(name)() as s:
+        assert s.scalar(text("select count(*) from config")) == 3
