@@ -21,7 +21,6 @@ def test_isotope_free_fingerprints_migration(server):
     from chython import smiles
     from sqlalchemy import select
     from chemindb.database import Config, MoleculeStructure, SimilarityIndexPending, Substance
-    from chemindb.utils import get_fingerprint
 
     name = server.create(f'{server.prefix}_isotopes')
     server.alembic(name, 'upgrade', '5dd8c3d1e0bd')

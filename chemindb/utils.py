@@ -42,24 +42,48 @@ def get_canonic_signature(mol: MoleculeContainer | str) -> str:
 
 def get_fingerprint(mol: MoleculeContainer, settings: dict) -> set[int]:
     """Fingerprint of a molecule for similarity and substructure screening: chython's ``linear_bit_set`` of
-    the molecule without isotopes, so that a labeled compound (CDCl3, D2O, 13CH4...) has the fingerprint of
-    the unlabeled one and the two are found together by similarity search (Tanimoto 1).
+    its heavy atoms without isotopes. Hydrogens are left out whether implicit or written as atoms ([H], [2H]),
+    and isotopes are ignored, so that CHCl3, [H]C(Cl)(Cl)Cl and CDCl3 (or 13CH4 and CH4) have the same
+    fingerprint and are found together by similarity search (Tanimoto 1). Molecules made of hydrogens
+    only (H2, HD, [H]) keep their atoms, without isotopes: they would have no fingerprint otherwise.
 
-    Only the fingerprint ignores isotopes: exact search (signatures) and substructure graph matching keep
-    them, so CDCl3 and CHCl3 stay two molecules. Molecules without isotopes get plain ``linear_bit_set``.
+    Only the fingerprint ignores them: exact search (signatures) and substructure graph matching keep
+    isotopes, so CDCl3 and CHCl3 stay two molecules. Molecules without hydrogen atoms and isotopes get
+    plain ``linear_bit_set``.
 
     :param mol: chython.MoleculeContainer, not modified.
     :param settings: keyword arguments of ``linear_bit_set`` (``fingerprint`` setting of the Config).
     :return: set of fingerprint bits, as ``linear_bit_set`` gives them.
     """
-    if any(a.isotope for _, a in mol.atoms()):
+    heavy = [n for n, a in mol.atoms() if a.atomic_number != 1]
+    if heavy and len(heavy) < len(mol):
+        mol = mol.substructure(heavy, recalculate_hydrogens=False)   # new container, safe to modify
+    elif any(a.isotope for _, a in mol.atoms()):
+        mol = mol.copy()
+    else:
+        return mol.linear_bit_set(**settings)
+    for _, a in mol.atoms():
+        a.isotope = None
+    return mol.linear_bit_set(**settings)
+
+
+def implicit_hydrogens_query(mol: MoleculeContainer) -> MoleculeContainer:
+    """Query structure with its plain explicit hydrogens made implicit, as in stored structures, for
+    substructure graph matching: [H]C(Cl)(Cl)Cl searches as ClC(Cl)Cl. Labeled hydrogens ([2H], [3H])
+    and H2 are kept.
+
+    :param mol: chython.MoleculeContainer, not modified.
+    :return: the molecule itself if it has no plain explicit hydrogen, else a modified copy.
+    """
+    if any(a.atomic_symbol == 'H' and a.isotope in (None, 1) for _, a in mol.atoms()):
         mol = mol.copy()
         for _, a in mol.atoms():
-            a.isotope = None
+            if a.atomic_symbol == 'H' and a.isotope == 1:
+                a.isotope = None
         mol.kekule()
         mol.implicify_hydrogens()
         mol.thiele()
-    return mol.linear_bit_set(**settings)
+    return mol
 
 
 def validate_molecule(mol):

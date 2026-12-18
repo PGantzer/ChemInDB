@@ -168,3 +168,18 @@ def test_isotopes_ignored_by_screening_not_by_matching(fresh_maker):
         assert {chcl3, cdcl3} <= {m.id for m, _, _ in Molecule.substructures(canon('ClC(Cl)Cl'), session=s)}
         labeled = {m.id for m, _, _ in Molecule.substructures(canon('ClC(Cl)(Cl)[2H]'), session=s)}
         assert cdcl3 in labeled and chcl3 not in labeled
+
+
+def test_explicit_hydrogens_of_query(fresh_maker):
+    """A query written with plain explicit hydrogens finds what its implicit-H form finds; labeled ones are kept."""
+    with fresh_maker() as s:
+        for smi in ('ClC(Cl)Cl', 'ClC(Cl)(Cl)[2H]', 'CC(Cl)(Cl)Cl'):
+            Substance(canon(smi), s)
+        s.commit()
+        update_similarity_index(s)
+        ids = {smi: Molecule.get(s, canon(smi)).id for smi in ('ClC(Cl)Cl', 'ClC(Cl)(Cl)[2H]', 'CC(Cl)(Cl)Cl')}
+        query = smiles('[H]C(Cl)(Cl)Cl')
+        assert {m.id for m, _, _ in Molecule.substructures(query, session=s, tanimoto_limit=0.1)} == set(ids.values())
+        hits = {m.id: t for m, _, t in Molecule.similars(query, session=s)}
+        assert hits[ids['ClC(Cl)Cl']] == pytest.approx(1) and hits[ids['ClC(Cl)(Cl)[2H]']] == pytest.approx(1)
+        assert len(query) == 5                                                   # the query is not modified

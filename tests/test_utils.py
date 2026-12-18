@@ -4,7 +4,8 @@ from hashlib import sha512
 import pytest
 from chython import smiles
 
-from chemindb.utils import check_tanimoto_limit, get_canonic_signature, get_fingerprint, validate_molecule
+from chemindb.utils import (check_tanimoto_limit, get_canonic_signature, get_fingerprint, implicit_hydrogens_query,
+                            validate_molecule)
 
 FP = {'min_radius': 1, 'max_radius': 6, 'length': 2048, 'number_active_bits': 2, 'number_bit_pairs': 4}
 
@@ -80,3 +81,40 @@ def test_fingerprint_ignores_isotopes(labeled, plain):
 def test_fingerprint_without_isotopes_unchanged(smi):
     mol = canonical(smi)
     assert get_fingerprint(mol, FP) == mol.linear_bit_set(**FP)
+
+
+@pytest.mark.parametrize('with_h, plain', [
+    ('[H]C(Cl)(Cl)Cl', 'ClC(Cl)Cl'), ('[H]c1ccccc1', 'c1ccccc1'), ('[H]O[H]', 'O'), ('[H][C@@](C)(N)C(=O)O', 'CC(N)C(=O)O'),
+    ('[H]C1=CC=CC=C1', 'C1=CC=CC=C1'), ('[2H]C1=CC=CC=C1', 'C1=CC=CC=C1'), ('[1H]C(Cl)(Cl)Cl', 'ClC(Cl)Cl'),
+])
+def test_fingerprint_ignores_explicit_hydrogens(with_h, plain):
+    """Hydrogens written as atoms are left out, the molecule itself is not modified; no aromaticity change."""
+    mol = smiles(with_h)
+    before = str(mol)
+    assert sorted(get_fingerprint(mol, FP)) == sorted(smiles(plain).linear_bit_set(**FP))
+    assert str(mol) == before
+
+
+@pytest.mark.parametrize('smi', ['[H][H]', '[H][2H]', '[2H][2H]', '[3H][3H]'])
+def test_fingerprint_of_hydrogen_molecule(smi):
+    fp = get_fingerprint(canonical(smi), FP)
+    assert fp and fp == canonical('[H][H]').linear_bit_set(**FP)
+
+
+def test_fingerprint_of_lone_hydrogen():
+    assert get_fingerprint(canonical('[2H]'), FP) == get_fingerprint(canonical('[H]'), FP) != set()
+
+
+def test_fingerprint_of_invalid_aromatic_labeled_query():
+    """No aromaticity perception: a raw query chython cannot kekulize still gets a fingerprint."""
+    assert get_fingerprint(smiles('[2H]c1cccc1'), FP) == smiles('c1cccc1').linear_bit_set(**FP)
+
+
+@pytest.mark.parametrize('query, searched', [('[H]C(Cl)(Cl)Cl', 'ClC(Cl)Cl'), ('[1H]C(Cl)(Cl)Cl', 'ClC(Cl)Cl'),
+                                             ('[H]C1=CC=CC=C1', 'c1ccccc1'), ('[H]c1ccccc1[2H]', '[2H]c1ccccc1'),
+                                             ('[H][H]', '[H][H]'), ('ClC(Cl)(Cl)[2H]', 'ClC(Cl)(Cl)[2H]')])
+def test_implicit_hydrogens_query(query, searched):
+    mol = smiles(query)
+    before = str(mol)
+    assert implicit_hydrogens_query(mol) == canonical(searched)
+    assert str(mol) == before

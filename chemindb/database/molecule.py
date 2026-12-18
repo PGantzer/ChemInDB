@@ -24,7 +24,7 @@
 from .config import Config, Base, return_stmt_result_or_err
 from . import reaction
 from .indexes import MoleculeSimilarityIndex, lsh_band_keys, check_similarity_index
-from ..utils import get_canonic_signature, check_tanimoto_limit, get_fingerprint
+from ..utils import get_canonic_signature, check_tanimoto_limit, get_fingerprint, implicit_hydrogens_query
 
 from functools import cached_property, partial
 from typing import Union, Optional, List
@@ -228,6 +228,7 @@ class Molecule(Base):
 
         Candidates come from the LSH similarity index, so the search is fast but approximate: some similar
         molecules can be missed, mostly close to the limit. Scores are exact Tanimoto values.
+        Fingerprints leave out hydrogens and isotopes: CHCl3, [H]C(Cl)(Cl)Cl and CDCl3 have t = 1.
 
         Call as ``mol.similars()`` on a stored Molecule, or ``Molecule.similars(structure, session=session)``.
 
@@ -347,6 +348,9 @@ class Molecule(Base):
 
         Candidates are screened with fingerprints, then each one is checked by graph matching, so every
         result is a real match. Each molecule is returned once.
+        Isotopes: an unlabeled query also finds the labeled molecules (ClC(Cl)Cl finds CDCl3), a labeled
+        query finds only labeled ones (CDCl3 does not find CHCl3). Plain explicit hydrogens of a query are
+        made implicit ([H]C(Cl)(Cl)Cl searches as ClC(Cl)Cl).
 
         Call as ``mol.substructures()`` on a stored Molecule, or ``Molecule.substructures(query, session=session)``.
 
@@ -372,8 +376,8 @@ class Molecule(Base):
             fingerprint = self.canonic_structure.fingerprint
             query = self.canonic_structure.structure
         elif isinstance(self, MoleculeContainer):
-            fingerprint = get_fingerprint(self, config.fingerprint)
-            query = self
+            query = implicit_hydrogens_query(self)
+            fingerprint = get_fingerprint(query, config.fingerprint)
         else:
             raise TypeError("Expected chython.MoleculeContainer or cheminDB.Molecule")
 
