@@ -39,7 +39,7 @@ A PostgreSQL database is storing ChemInDB information.<br/>
 It needs to be set up at installation and migrated when the library is updated.
 
 #### Database credentials
-First, please copy the [example.env](./example.env) file to the folder you will work from
+First, please copy the [example.env](https://github.com/PGantzer/ChemInDB/blob/master/example.env) file to the folder you will work from
 and rename it to .env (no filename before the dot).
 Modify its content to fit the desired database settings.
 The .env file is searched in the current folder, then in its parent folders.
@@ -48,7 +48,8 @@ Environment variables with the same names (DB_USER, DB_PASSWORD...) take precede
 #### Install the database
 An easy way to install the database is to use Docker with the provided docker-compose.yaml file. 
 1. Make sure docker is installed on your machine
-2. Navigate to the chemindb folder with your terminal, or copy the [docker-compose.yaml](./docker-compose.yaml) file
+2. Navigate to the chemindb folder with your terminal, or copy
+the [docker-compose.yaml](https://github.com/PGantzer/ChemInDB/blob/master/docker-compose.yaml) file
 at your current location.
 3. Make sure the .env file is within the same folder, or alternatively use `--env-file /path/to/.env`
 in the next step command line.
@@ -75,8 +76,10 @@ run_alembic_upgrade()
 You can perform the migrations as above, but this installation type also allows you to have
 more control on the migrations, especially to run your own migrations in the case
 you are modifying the package.
-- Alembic configuration file is located in [chemindb/migrations/alembic.ini](./chemindb/migrations/alembic.ini)
-- The schema is created by a single migration, in [chemindb/migrations/versions](./chemindb/migrations/versions).
+- Alembic configuration file is located in
+  [chemindb/migrations/alembic.ini](https://github.com/PGantzer/ChemInDB/blob/master/chemindb/migrations/alembic.ini)
+- The schema is created by a single migration,
+  in [chemindb/migrations/versions](https://github.com/PGantzer/ChemInDB/blob/master/chemindb/migrations/versions).
   Add your own migrations on top of it rather than modifying it.
 - The common alembic commands can be performed in the terminal from the repository root, i.e.
   - To migrate, run `alembic -c chemindb/migrations/alembic.ini upgrade head`
@@ -122,7 +125,7 @@ and multiprocess to speed up the data import:
 pip install --upgrade notebook "multiprocess>=0.70.19,<0.71"
 ```
 or, in a Poetry installation, `poetry install --with notebooks`.
-Then, please use Jupyter notebooks located in the [examples](./examples) folder
+Then, please use Jupyter notebooks located in the [examples](https://github.com/PGantzer/ChemInDB/blob/master/examples) folder
 to upload data and test functionalities. Other documentation is in progress.
 
 ```bash
